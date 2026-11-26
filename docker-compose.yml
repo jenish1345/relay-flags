@@ -1,0 +1,123 @@
+# Relay Flags: full local stack.  `docker compose up`
+#
+#  flagsmith-db ──► flagsmith-migrate ──► flagsmith (API + dashboard, :8000)
+#                                     ├─► flagsmith-task-processor (computes experiment results)
+#                                     └─► flagsmith-bootstrap (one-shot: admin, org, project, API key)
+#  relay-db ──────────────────────────────► backend (:3000) ◄── reads /bootstrap/flagsmith.json
+#
+# Flagsmith config is based on Flagsmith's official docker-compose.yml, with
+# EXPERIMENTATION_ENABLED so A/B results are stored in Flagsmith's own Postgres
+# ("Flagsmith database" warehouse: no Kafka/ClickHouse needed).
+
+x-flagsmith-env: &flagsmith-env
+  DATABASE_URL: postgresql://postgres:${FLAGSMITH_DB_PASSWORD:-password}@flagsmith-db:5432/flagsmith
+  USE_POSTGRES_FOR_ANALYTICS: 'true'
+  ENVIRONMENT: production
+  DJANGO_ALLOWED_HOSTS: '*'
+  FLAGSMITH_DOMAIN: ${FLAGSMITH_DOMAIN:-localhost:8000}
+  DJANGO_SECRET_KEY: ${FLAGSMITH_DJANGO_SECRET_KEY:-change-me}
+  WAREHOUSE_CREDENTIALS_SECRET: ${FLAGSMITH_WAREHOUSE_SECRET:-change-me}
+  TASK_RUN_METHOD: TASK_PROCESSOR
+  EXPERIMENTATION_ENABLED: 'true'
+  PREVENT_SIGNUP: 'true'
+
+x-flagsmith-image: &flagsmith-image ${FLAGSMITH_IMAGE:-docker.flagsmith.com/flagsmith/flagsmith:latest}
+
+volumes:
+  flagsmith-pgdata:
+  relay-pgdata:
+  relay-bootstrap:
+
+services:
+  flagsmith-db:
+    image: postgres:15.5-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${FLAGSMITH_DB_PASSWORD:-password}
+      POSTGRES_DB: flagsmith
+    volumes:
+      - flagsmith-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -d flagsmith -U postgres']
+      interval: 2s
+      timeout: 2s
+      retries: 20
+      start_period: 20s
+
+  flagsmith-migrate:
+    image: *flagsmith-image
+    command: [migrate]
+    environment: *flagsmith-env
+    healthcheck: { disable: true }
+    depends_on:
+      flagsmith-db: { condition: service_healthy }
+
+  flagsmith:
+    image: *flagsmith-image
+    restart: unless-stopped
+    command: [serve]
+    environment: *flagsmith-env
+    ports: ['8000:8000']
+    depends_on:
+      flagsmith-migrate: { condition: service_completed_successfully }
+
+  flagsmith-task-processor:
+    image: *flagsmith-image
+    restart: unless-stopped
+    command: [run-task-processor]
+    environment: *flagsmith-env
+    depends_on:
+      flagsmith-migrate: { condition: service_completed_successfully }
+
+  # One-shot: creates admin user / org / project / env / Admin API key and
+  # writes them to the shared relay-bootstrap volume. Safe to re-run.
+  flagsmith-bootstrap:
+    image: *flagsmith-image
+    command: [shell, --command, "exec(open('/relay/bootstrap.py').read())"]
+    environment:
+      <<: *flagsmith-env
+      RELAY_BOOTSTRAP_OUT: /bootstrap/flagsmith.json
+      RELAY_FS_ADMIN_EMAIL: ${FLAGSMITH_ADMIN_EMAIL:-admin@relay.local}
+      RELAY_FS_ADMIN_PASSWORD: ${FLAGSMITH_ADMIN_PASSWORD:-}
+    volumes:
+      - ./flagsmith/bootstrap.py:/relay/bootstrap.py:ro
+      - relay-bootstrap:/bootstrap
+    healthcheck: { disable: true }
+    depends_on:
+      flagsmith-migrate: { condition: service_completed_successfully }
+
+  relay-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: relay
+      POSTGRES_PASSWORD: ${RELAY_DB_PASSWORD:-relay}
+      POSTGRES_DB: relay
+    ports: ['5433:5432']
+    volumes:
+      - relay-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -d relay -U relay']
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  backend:
+    build:
+      context: .
+      dockerfile: packages/backend/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false # step 1 runs without one; GitHub/Anthropic keys arrive in steps 3–4
+    environment:
+      DATABASE_URL: postgresql://relay:${RELAY_DB_PASSWORD:-relay}@relay-db:5432/relay
+      FLAGSMITH_API_URL: http://flagsmith:8000
+      FLAGSMITH_BOOTSTRAP_FILE: /bootstrap/flagsmith.json
+    ports: ['3000:3000']
+    volumes:
+      - relay-bootstrap:/bootstrap:ro
+    depends_on:
+      relay-db: { condition: service_healthy }
+      flagsmith: { condition: service_started }
+      flagsmith-bootstrap: { condition: service_completed_successfully }

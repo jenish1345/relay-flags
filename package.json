@@ -1,0 +1,17 @@
+{
+  "name": "relay-flags",
+  "private": true,
+  "description": "AI coding agents earn their rollout: every change ships behind a Flagsmith flag sized by the agent's trust score.",
+  "license": "MIT",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  }
+}
