@@ -63,7 +63,10 @@ export function headline(s: Summary, metricLabel: string): string {
   if (s.lift === null || s.winProbability === null) return 'Not enough data yet.';
   const dir = s.lift >= 0 ? 'lifted' : 'lowered';
   // Win probability keeps one decimal so 99.7% never displays as a (misleading) "100%".
-  return `Version B ${dir} ${metricLabel} ${pct(Math.abs(s.lift), 0)}, ${pct(s.winProbability, 1)} win probability`;
+  return `Version B ${dir} ${metricLabel} ${pct(Math.abs(s.lift), 0)}, ${probability(s.winProbability)} win probability`;
 }
+
+/** Probabilities never print as a (false) certainty: 0.99996 → ">99.9%", 0.00002 → "<0.1%". */
+export const probability = (p: number) => (p >= 0.9995 ? '>99.9%' : p <= 0.0005 ? '<0.1%' : pct(p, 1));
 
 export const pct = (x: number, digits = 1) => `${(x * 100).toFixed(digits)}%`;

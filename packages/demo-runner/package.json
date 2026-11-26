@@ -1,0 +1,10 @@
+{
+  "name": "@relay/demo-runner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Keeps the demo app running at the commit Relay deploys.",
+  "scripts": {
+    "start": "node --experimental-strip-types --no-warnings src/runner.ts"
+  }
+}

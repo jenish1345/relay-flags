@@ -11,6 +11,8 @@ import { RunnerDeployer } from './deploy/deployer.js';
 import { approvalsRepo, deploymentsRepo, experimentsRepo, runsRepo, stepsRepo } from './db/runs.js';
 import { createGitHubApp, githubMiddleware, installationOctokit, registerHandlers, startSmee } from './github/app.js';
 import type { Ctx } from './pipeline/context.js';
+import { telemetryHandler } from './http/telemetry.js';
+import { startWorkers } from './workers/index.js';
 
 const log = componentLogger('server');
 
@@ -31,6 +33,7 @@ async function main() {
 
   const app = express();
   app.get('/healthz', healthHandler(pool, config));
+  app.post('/telemetry', express.json({ limit: '100kb' }), telemetryHandler(pool, config.telemetryToken));
 
   const githubApp = config.github ? createGitHubApp(config.github) : undefined;
   const ctx: Ctx = {
@@ -55,6 +58,7 @@ async function main() {
   } else {
     log.warn('GitHub App not configured (GITHUB_APP_ID / GITHUB_PRIVATE_KEY / GITHUB_WEBHOOK_SECRET): webhooks disabled');
   }
+  const stopWorkers = startWorkers(ctx); // kill switch + results poller
   if (!ctx.llm) log.warn('ANTHROPIC_API_KEY not set: /relay ship will reply with a setup error');
 
   const server = app.listen(config.port, () => {
@@ -64,6 +68,7 @@ async function main() {
 
   const shutdown = () => {
     log.info('shutting down');
+    stopWorkers();
     server.close(() => void closePool().then(() => process.exit(0)));
   };
   process.on('SIGTERM', shutdown);

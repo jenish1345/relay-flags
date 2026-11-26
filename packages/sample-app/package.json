@@ -1,0 +1,19 @@
+{
+  "name": "relay-flags-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tiny server-rendered signup page that Relay's AI agents modify behind Flagsmith flags.",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.js"
+  },
+  "dependencies": {
+    "@flagsmith/nodejs": "^9.5.0",
+    "express": "^5.1.0"
+  },
+  "license": "MIT"
+}

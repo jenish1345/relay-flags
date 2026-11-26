@@ -4,6 +4,9 @@
 #                                     ├─► flagsmith-task-processor (computes experiment results)
 #                                     └─► flagsmith-bootstrap (one-shot: admin, org, project, API key)
 #  relay-db ──────────────────────────────► backend (:3000) ◄── reads /bootstrap/flagsmith.json
+#                                               │  POST /deploy {sha}        ▲ POST /telemetry
+#                                               ▼                            │
+#                                         demo-app: runner (:4100) ──► sample signup app (:4000)
 #
 # Flagsmith config is based on Flagsmith's official docker-compose.yml, with
 # EXPERIMENTATION_ENABLED so A/B results are stored in Flagsmith's own Postgres
@@ -114,10 +117,32 @@ services:
       DATABASE_URL: postgresql://relay:${RELAY_DB_PASSWORD:-relay}@relay-db:5432/relay
       FLAGSMITH_API_URL: http://flagsmith:8000
       FLAGSMITH_BOOTSTRAP_FILE: /bootstrap/flagsmith.json
+      DEMO_RUNNER_URL: http://demo-app:4100
     ports: ['3000:3000']
     volumes:
       - relay-bootstrap:/bootstrap:ro
     depends_on:
       relay-db: { condition: service_healthy }
+      flagsmith: { condition: service_started }
+      flagsmith-bootstrap: { condition: service_completed_successfully }
+
+  # The app the agents change. The runner clones DEMO_REPO_URL (your public relay-flags-demo repo),
+  # serves it on :4000 and redeploys it at a given commit when Relay calls POST :4100/deploy.
+  demo-app:
+    build:
+      context: .
+      dockerfile: packages/demo-runner/Dockerfile
+    restart: unless-stopped
+    environment:
+      DEMO_REPO_URL: ${DEMO_REPO_URL:-}
+      DEPLOY_TOKEN: ${DEPLOY_TOKEN:-dev-deploy-token}
+      FLAGSMITH_API_URL: http://flagsmith:8000
+      FLAGSMITH_BOOTSTRAP_FILE: /bootstrap/flagsmith.json
+      RELAY_TELEMETRY_URL: http://backend:3000/telemetry
+      RELAY_TELEMETRY_TOKEN: ${TELEMETRY_TOKEN:-dev-telemetry-token}
+    ports: ['4000:4000', '4100:4100']
+    volumes:
+      - relay-bootstrap:/bootstrap:ro
+    depends_on:
       flagsmith: { condition: service_started }
       flagsmith-bootstrap: { condition: service_completed_successfully }

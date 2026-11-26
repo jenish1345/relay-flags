@@ -43,6 +43,11 @@ describe('summarizeResults', () => {
 });
 
 describe('headline', () => {
+  it('never prints a near-certain probability as 100%', () => {
+    expect(headline(summarizeResults(real(0.99996, 2.82), 2, 'treatment'), 'signups')).toBe(
+      'Version B lifted signups 282%, >99.9% win probability',
+    );
+  });
   it('renders the plain-English card line without rounding 99.7% to 100%', () => {
     expect(headline(summarizeResults(real(0.9968, 0.18), 2, 'treatment'), 'signups')).toBe(
       'Version B lifted signups 18%, 99.7% win probability',

@@ -1,0 +1,4 @@
+{
+  "allowedPaths": ["src/views/"],
+  "flagHelper": "isTreatment"
+}

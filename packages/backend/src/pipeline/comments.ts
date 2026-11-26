@@ -1,6 +1,6 @@
 /** Markdown for every comment Relay posts. One place, so the "voice" stays consistent. */
 import type { Plan, Review } from '../agents/types.js';
-import { headline, pct, type Summary } from '../flagsmith/results.js';
+import { headline, pct, probability, type Summary } from '../flagsmith/results.js';
 
 const SIG = '\n\n<sub>🛰️ Relay Flags · agents earn their rollout</sub>';
 
@@ -62,7 +62,7 @@ export function resultCard(s: Summary, weight: number, dashboard: string): strin
 ${row('A: control (old code)', s.control)}
 ${row(`B: treatment (new code, ${weight}%)`, s.variant)}
 
-**Lift:** ${s.lift !== null ? pct(s.lift) : 'n/a'} · **95% credible interval:** ${s.ciLow !== null ? `${pct(s.ciLow)} to ${pct(s.ciHigh!)}` : 'n/a'} · **Win probability:** ${s.winProbability !== null ? pct(s.winProbability) : 'n/a'}
+**Lift:** ${s.lift !== null ? pct(s.lift) : 'n/a'} · **95% credible interval:** ${s.ciLow !== null ? `${pct(s.ciLow)} to ${pct(s.ciHigh!)}` : 'n/a'} · **Win probability:** ${s.winProbability !== null ? probability(s.winProbability) : 'n/a'}
 
 ### 🙋 A human decides
 Relay will **not** roll this out to everyone without you. A maintainer, please comment:

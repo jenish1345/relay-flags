@@ -5,8 +5,10 @@
  * smee.io channel (local dev, WEBHOOK_PROXY_URL). Signatures are verified with
  * GITHUB_WEBHOOK_SECRET by @octokit/webhooks before any handler runs.
  *
- * Handled now (steps 3–4):  issue_comment.created  "/relay ship" on an issue → ship pipeline
- * Coming in steps 5–8:       pull_request.closed (merge → experiment), /relay approve|reject
+ *   issue_comment.created  "/relay ship" on an issue           → ship pipeline (steps 3–4)
+ *                          "/relay approve|reject|status" on PR → human decision (step 7)
+ *   pull_request.closed    merged agent PR → deploy + experiment (step 5)
+ *                          merged clean-up PR → deploy + delete flag (step 8)
  */
 import { App } from '@octokit/app';
 import { createNodeMiddleware } from '@octokit/webhooks';
@@ -18,6 +20,8 @@ import { parseCommand } from './commands.js';
 import { comment, react, splitRepo } from './repo.js';
 import type { Ctx } from '../pipeline/context.js';
 import { shipIssue } from '../pipeline/ship.js';
+import { handleDecision } from '../pipeline/decide.js';
+import { onPrClosed } from '../pipeline/merge.js';
 
 const log = componentLogger('github');
 
@@ -60,8 +64,24 @@ export function registerHandlers(app: App, getCtx: () => Ctx) {
       }));
       return;
     }
-    // approve / reject / status arrive with steps 5–8.
-    await comment(o, r, payload.issue.number, `ℹ️ \`/relay ${cmd}\` isn't enabled in this build yet (coming with the rollout steps).`);
+    if (!isPr) {
+      await comment(o, r, payload.issue.number, `\`/relay ${cmd}\` works on the pull request Relay opened, not on the issue.`);
+      return;
+    }
+    background(cmd, handleDecision(ctx, {
+      installationId, repo, prNumber: payload.issue.number, login: payload.comment.user?.login ?? 'unknown',
+      commentId: payload.comment.id, decision: cmd,
+    }));
+  });
+
+  app.webhooks.on('pull_request.closed', async ({ payload }) => {
+    const installationId = payload.installation?.id;
+    if (!installationId) return;
+    const pr = payload.pull_request;
+    log.info({ repo: payload.repository.full_name, pr: pr.number, merged: pr.merged }, 'pull request closed');
+    background('pr_closed', onPrClosed(getCtx(), {
+      installationId, repo: payload.repository.full_name, prNumber: pr.number, merged: Boolean(pr.merged), mergeSha: pr.merge_commit_sha,
+    }));
   });
 
   app.webhooks.onError((err) => log.error({ err: err.message }, 'webhook handler error'));
