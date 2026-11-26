@@ -76,6 +76,9 @@ services:
   # writes them to the shared relay-bootstrap volume. Safe to re-run.
   flagsmith-bootstrap:
     image: *flagsmith-image
+    # Flagsmith's image runs as `nobody`, which can't write to the fresh named volume.
+    # This one-shot job only writes /bootstrap/flagsmith.json, then exits.
+    user: root
     command: [shell, --command, "exec(open('/relay/bootstrap.py').read())"]
     environment:
       <<: *flagsmith-env
