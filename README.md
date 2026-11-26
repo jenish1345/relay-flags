@@ -6,7 +6,7 @@ A GitHub App where AI coding agents turn an issue into a PR. Every change ships 
 **Flagsmith** flag, runs as a **Flagsmith experiment**, and the share of users who see the new
 code is set by the agent's **trust score**. A human maintainer approves before anything reaches 100%.
 
-**Agent PR history (evidence):** [relay-flags-demo](https://github.com/OWNER/relay-flags-demo) *(link updated once the demo repo exists)*
+**Agent PR history (evidence):** [relay-flags-demo](https://github.com/jenish1345/relay-flags-demo) *(link updated once the demo repo exists)*
 
 > 🚧 Work in progress: sections marked *(step N)* are filled in as each step lands.
 
