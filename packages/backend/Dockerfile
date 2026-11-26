@@ -14,6 +14,7 @@ COPY package.json package-lock.json ./
 COPY packages/backend/package.json packages/backend/
 RUN npm ci --workspace @relay/backend --omit=dev && npm cache clean --force
 COPY --from=build /app/packages/backend/dist packages/backend/dist
+COPY packages/web packages/web
 WORKDIR /app/packages/backend
 EXPOSE 3000
 CMD ["node", "dist/index.js"]

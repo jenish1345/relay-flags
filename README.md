@@ -82,6 +82,7 @@ cp .env.example .env        # set FLAGSMITH_ADMIN_PASSWORD, GitHub App + a (free
 docker compose up --build
 ```
 
+- **Frontend: http://localhost:3000** (served by the backend, see below)
 - `curl localhost:3000/healthz` returns `{"ok":true,"db":{"ok":true,"migrations":2},"flagsmith":{"ok":true,...}}`
 - Sample app: http://localhost:4000 · Flagsmith dashboard: http://localhost:8000 (log in with `FLAGSMITH_ADMIN_EMAIL` / `FLAGSMITH_ADMIN_PASSWORD`)
 - Demo runner: `curl localhost:4100/version` returns `{"sha":"…","status":"running"}`
@@ -137,6 +138,17 @@ docker compose logs -f backend | jq -c 'select(.runId or .component=="flagsmith"
 ```
 
 `/relay status` on an agent PR prints the run state, split and latest win probability.
+
+## Frontend
+
+`packages/web/index.html` is a single self-contained page (no build step) served by the backend at `/`.
+
+- **Explains the loop** with scroll animations: the loop, a live experiment chart, the trust ladder, the kill switch, the human gates and the Flagsmith calls.
+- **Interactive:** a trust simulator (Win / Loss / Reject / Kill with the real formulas), a clickable `/relay approve` / `/relay reject`, and a "Break the new code" kill-switch demo.
+- **Relay, the mascot:** an original robot that peeks over the hero, follows your cursor, and reacts to wins, kills and approvals. Click it, or type `ship` anywhere.
+- **Live from this Relay:** when served by the backend, it reads `GET /api/public/summary` (read-only: agent trust scores, tiers and the latest runs with split, win probability and status) and refreshes every 15 s. Opened as a plain file, that section stays hidden.
+
+The illustrative sections use demo numbers; the "Live" section is real data.
 
 ## How Flagsmith is used
 
@@ -224,7 +236,7 @@ If the Reviewer rejects the change 3 times, no PR is opened and the issue gets t
 
 ## Verification
 
-- `npm test`: 74 tests covering the Flagsmith client (request shapes), results parsing, trust maths + rollout mapping,
+- `npm test`: 76 tests covering the Flagsmith client (request shapes), results parsing, trust maths + rollout mapping,
   command parsing, reviewer checks, both LLM providers, the full ship pipeline, and steps 5–9 (merge, results, approve/reject, permissions,
   kill switch, clean-up ordering, deploy failure).
 - `docker compose exec backend node dist/scripts/smoke-flagsmith.js` runs the full Flagsmith lifecycle with real SDK
@@ -275,10 +287,11 @@ packages/backend/src/
   workers/                        kill switch (6), results poller (7)
   trust/                          trust maths + persistence with audit log (9)
   deploy/                         demo runner client
-  http/                           /healthz, /telemetry
+  http/                           /healthz, /telemetry, /api/public/summary
   scripts/smoke-flagsmith.ts      live Flagsmith lifecycle check
 packages/backend/test/            unit + pipeline + lifecycle tests
 packages/demo-runner/             clones relay-flags-demo, serves it, redeploys a sha on request
+packages/web/                     frontend: landing page + live data (served at /)
 packages/sample-app/              source of the relay-flags-demo repo (signup app, RELAY.md rules for agents)
 ```
 

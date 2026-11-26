@@ -1,4 +1,7 @@
 import express from 'express';
+import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
 import { getPool, closePool } from './db/pool.js';
 import { migrate } from './db/migrate.js';
@@ -12,6 +15,7 @@ import { approvalsRepo, deploymentsRepo, experimentsRepo, runsRepo, stepsRepo } 
 import { createGitHubApp, githubMiddleware, installationOctokit, registerHandlers, startSmee } from './github/app.js';
 import type { Ctx } from './pipeline/context.js';
 import { telemetryHandler } from './http/telemetry.js';
+import { publicSummaryHandler } from './http/public.js';
 import { startWorkers } from './workers/index.js';
 
 const log = componentLogger('server');
@@ -33,6 +37,11 @@ async function main() {
 
   const app = express();
   app.get('/healthz', healthHandler(pool, config));
+  // Frontend (packages/web) at "/" plus its read-only data endpoint.
+  const webDir = process.env.WEB_DIR ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../web');
+  if (existsSync(webDir)) app.use(express.static(webDir));
+  else log.warn({ webDir }, 'frontend folder not found: "/" will 404');
+  app.get('/api/public/summary', publicSummaryHandler(pool));
   app.post('/telemetry', express.json({ limit: '100kb' }), telemetryHandler(pool, config.telemetryToken));
 
   const githubApp = config.github ? createGitHubApp(config.github) : undefined;

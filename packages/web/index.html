@@ -1,0 +1,805 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relay Flags: agents earn their rollout</title>
+<style>
+  :root{
+    --bg:#07090f; --bg2:#0c1018; --card:#0f141e; --line:rgba(255,255,255,.07); --line2:rgba(255,255,255,.12);
+    --text:#e8edf3; --muted:#8a94a6; --dim:#5b6577;
+    --safe:#34d399; --new:#fbbf24; --kill:#f87171; --accent:#a5b4fc; --pink:#f9a8d4;
+    --mono:"JetBrains Mono","SF Mono",ui-monospace,"DejaVu Sans Mono",monospace;
+    --sans:Inter,"Inter Display",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:var(--sans);-webkit-font-smoothing:antialiased;overflow-x:hidden}
+  body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+    background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);
+    background-size:64px 64px;mask-image:radial-gradient(ellipse 80% 60% at 50% 0%,#000 30%,transparent 80%);opacity:.55}
+  a{color:inherit;text-decoration:none}
+  button{font:inherit;color:inherit;cursor:pointer}
+  .wrap{position:relative;z-index:1;max-width:1160px;margin:0 auto;padding:0 40px}
+  .mono{font-family:var(--mono)}
+  #progress{position:fixed;top:0;left:0;height:3px;z-index:30;background:linear-gradient(90deg,var(--safe),var(--new));width:0}
+  #confetti{position:fixed;inset:0;pointer-events:none;z-index:40}
+  /* nav */
+  nav{position:sticky;top:0;z-index:20;backdrop-filter:blur(10px);background:rgba(7,9,15,.72);border-bottom:1px solid var(--line)}
+  nav .wrap{display:flex;align-items:center;height:60px;gap:28px}
+  .logo{display:flex;align-items:center;gap:10px;font-weight:650;letter-spacing:-.01em}
+  .logo i{width:22px;height:22px;border-radius:6px;background:conic-gradient(from 200deg,var(--safe),var(--new),var(--safe));display:block;box-shadow:0 0 18px rgba(52,211,153,.35)}
+  nav .links{display:flex;gap:24px;margin-left:auto;font-size:14px;color:var(--muted)}
+  nav .links a:hover{color:var(--text)}
+  .btn{display:inline-flex;align-items:center;gap:8px;height:42px;padding:0 18px;border-radius:11px;font-size:14px;font-weight:600;border:1px solid var(--line2);white-space:nowrap;background:rgba(255,255,255,.03);transition:transform .15s,box-shadow .15s,border-color .15s}
+  .btn:hover{transform:translateY(-2px);border-color:rgba(255,255,255,.25)}
+  .btn.primary{background:var(--text);color:#0a0d14;border-color:transparent;box-shadow:0 8px 30px rgba(52,211,153,.18)}
+  .btn.primary:hover{box-shadow:0 10px 36px rgba(52,211,153,.35)}
+  nav .btn{height:34px;font-size:13px}
+  /* hero */
+  .hero{min-height:calc(100vh - 60px);display:grid;grid-template-columns:1.05fr 1fr;gap:56px;align-items:center;padding:70px 0 72px;position:relative}
+  #flags{position:absolute;inset:-60px -200px 0 -200px;z-index:-1;pointer-events:none}
+  .pill{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:6px 12px;background:rgba(255,255,255,.02)}
+  .pill b{color:var(--safe)}
+  h1{font-size:70px;line-height:1.0;letter-spacing:-.035em;font-weight:700;margin:22px 0 22px}
+  .grad{background:linear-gradient(90deg,var(--safe),var(--new),var(--safe));background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent}
+  .lead{font-size:18px;line-height:1.6;color:var(--muted);max-width:520px}
+  .ctas{display:flex;gap:12px;margin-top:32px}
+  .meta{display:flex;gap:22px;margin-top:34px;font-size:13px;color:var(--dim)}
+  .meta span::before{content:"●";margin-right:7px;font-size:9px;vertical-align:2px}
+  .meta span:nth-child(1)::before{color:var(--safe)} .meta span:nth-child(2)::before{color:var(--new)} .meta span:nth-child(3)::before{color:var(--kill)}
+  .stage{position:relative;perspective:1200px}
+  .peek{position:absolute;top:-92px;right:46px;width:118px;z-index:0}
+  .card{position:relative;z-index:1;background:linear-gradient(180deg,#111723,#0c111a);border:1px solid var(--line2);border-radius:16px;box-shadow:0 30px 80px rgba(0,0,0,.45)}
+  .hcard{padding:20px;transform-style:preserve-3d}
+  .row{display:flex;align-items:center;gap:10px}
+  .pr{padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--bg2)}
+  .pr .t{font-size:14px;font-weight:600}
+  .pr .s{font-size:12px;color:var(--muted);margin-top:4px}
+  .badge{font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px;border:1px solid}
+  .b-ok{color:var(--safe);border-color:rgba(52,211,153,.35);background:rgba(52,211,153,.08)}
+  .b-merged{color:#c4b5fd;border-color:rgba(196,181,253,.35);background:rgba(196,181,253,.08)}
+  .flagrow{margin-top:14px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--bg2);justify-content:space-between}
+  .flagname{font-family:var(--mono);font-size:13px}
+  .tog{width:44px;height:25px;border-radius:999px;background:#2a3140;position:relative;flex:none}
+  .tog i{position:absolute;top:3px;left:3px;width:19px;height:19px;border-radius:50%;background:#e2e8f0;box-shadow:0 2px 6px rgba(0,0,0,.4)}
+  .state{font-family:var(--mono);font-size:11px;color:var(--muted);margin-right:10px}
+  .split{margin-top:14px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--bg2)}
+  .split .lbl{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:10px}
+  .bar{display:flex;height:30px;border-radius:8px;overflow:hidden;font-family:var(--mono);font-size:11.5px;font-weight:600;background:#141a26}
+  .bar .a{background:rgba(52,211,153,.18);color:var(--safe);display:flex;align-items:center;padding-left:10px;white-space:nowrap;overflow:hidden}
+  .bar .b{background:linear-gradient(90deg,rgba(251,191,36,.35),rgba(251,191,36,.18));color:var(--new);display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden;border-left:2px solid var(--bg)}
+  .trust3{margin-top:14px;display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  .stat{padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--bg2)}
+  .stat .k{font-size:11px;color:var(--muted)}
+  .stat .v{font-family:var(--mono);font-size:20px;font-weight:600;margin-top:6px}
+  .glow{position:absolute;inset:-80px;z-index:-1;background:radial-gradient(closest-side,rgba(52,211,153,.16),transparent 70%)}
+  /* sections */
+  section{padding:130px 0;position:relative}
+  .eyebrow{font-family:var(--mono);font-size:12.5px;color:var(--safe);letter-spacing:.06em;text-transform:uppercase}
+  h2{font-size:46px;line-height:1.05;letter-spacing:-.03em;font-weight:700;margin:14px 0 16px;max-width:760px}
+  .sub{font-size:17px;line-height:1.6;color:var(--muted);max-width:620px}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:center}
+  .hint{margin-top:18px;font-size:13px;color:var(--dim);display:flex;align-items:center;gap:8px}
+  .hint b{color:var(--accent);font-weight:600}
+  /* loop */
+  .loop{margin-top:64px;position:relative}
+  .rail{position:absolute;left:28px;right:28px;top:27px;height:2px;background:var(--line2)}
+  .rail i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--safe),var(--new))}
+  .token{position:absolute;top:8px;left:0;width:40px;height:40px;z-index:2;pointer-events:none}
+  .steps{display:grid;grid-template-columns:repeat(8,1fr);gap:10px;position:relative}
+  .step .dot{width:56px;height:56px;border-radius:14px;border:1px solid var(--line2);background:var(--card);display:grid;place-items:center;font-size:22px}
+  .step h4{font-size:14px;margin-top:16px}
+  .step p{font-size:12.5px;color:var(--muted);margin-top:6px;line-height:1.5}
+  /* live chart */
+  .chartcard{padding:22px}
+  .legend{display:flex;gap:18px;font-size:12.5px;color:var(--muted)}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+  .gaugeRow{display:grid;grid-template-columns:200px 1fr 1fr;gap:14px;margin-top:14px;align-items:stretch}
+  .tile{padding:14px;border-radius:12px;border:1px solid var(--line);background:var(--bg2)}
+  .tile .k{font-size:12px;color:var(--muted)}
+  .tile .v{font-family:var(--mono);font-size:26px;font-weight:650;margin-top:8px;letter-spacing:-.02em}
+  .ghost-btn{font-size:12.5px;padding:7px 12px;border-radius:9px;border:1px solid var(--line2);background:rgba(255,255,255,.03)}
+  .ghost-btn:hover{border-color:rgba(255,255,255,.3)}
+  /* trust sim */
+  .sim{padding:24px}
+  .score{display:flex;align-items:baseline;gap:14px}
+  .score .big{font-family:var(--mono);font-size:64px;font-weight:700;letter-spacing:-.04em}
+  .score .tierName{font-size:14px;color:var(--muted)}
+  .scale{position:relative;height:46px;margin:18px 0 6px}
+  .scale .seg{position:absolute;top:14px;height:14px;border-radius:4px;background:#161d2a;border:1px solid var(--line)}
+  .scale .seg.on{background:linear-gradient(90deg,rgba(251,191,36,.25),rgba(251,191,36,.5));border-color:rgba(251,191,36,.5)}
+  .scale .seg span{position:absolute;top:20px;left:0;right:0;text-align:center;font-family:var(--mono);font-size:11px;color:var(--muted)}
+  .marker{position:absolute;top:-2px;width:0;height:0}
+  .marker::before{content:"";position:absolute;left:-8px;top:0;border:8px solid transparent;border-top:10px solid var(--text)}
+  .acts{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:22px}
+  .act{padding:12px 8px;border-radius:12px;border:1px solid var(--line2);background:rgba(255,255,255,.03);font-weight:600;font-size:13.5px;transition:transform .12s}
+  .act:hover{transform:translateY(-2px)}
+  .act:active{transform:scale(.96)}
+  .act small{display:block;font-family:var(--mono);font-size:10.5px;font-weight:500;color:var(--muted);margin-top:4px}
+  .act.win{border-color:rgba(52,211,153,.45);color:var(--safe)}
+  .act.loss{border-color:rgba(138,148,166,.45)}
+  .act.rej{border-color:rgba(251,191,36,.45);color:var(--new)}
+  .act.kill{border-color:rgba(248,113,113,.45);color:var(--kill)}
+  .log{margin-top:16px;display:flex;gap:8px;flex-wrap:wrap;min-height:28px}
+  .log span{font-family:var(--mono);font-size:11.5px;padding:4px 9px;border-radius:999px;border:1px solid var(--line2);color:var(--muted)}
+  .levelup{position:absolute;right:22px;top:22px;font-family:var(--mono);font-size:12px;padding:6px 10px;border-radius:999px;background:rgba(251,191,36,.15);color:var(--new);border:1px solid rgba(251,191,36,.4);opacity:0}
+  /* evidence */
+  .gh{padding:0;overflow:hidden}
+  .gh .head{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line);font-size:13px;color:var(--muted)}
+  .gh .head b{color:var(--text)}
+  .av{width:24px;height:24px;border-radius:50%;background:conic-gradient(var(--safe),var(--new),var(--safe));flex:none}
+  .gh .body{padding:22px}
+  .gh h3{font-size:22px;letter-spacing:-.02em}
+  .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:18px 0}
+  .ask{margin-top:16px;padding:14px;border-radius:12px;border:1px dashed rgba(165,180,252,.4);background:rgba(165,180,252,.05);font-size:13.5px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .cmd{font-family:var(--mono);font-size:12.5px;padding:7px 12px;border-radius:9px;background:#141a26;border:1px solid var(--line2);transition:transform .12s}
+  .cmd:hover{transform:translateY(-2px)}
+  .cmd.ok{color:var(--safe);border-color:rgba(52,211,153,.4)} .cmd.no{color:var(--kill);border-color:rgba(248,113,113,.4)}
+  .outcome{margin-top:12px;font-size:13.5px;min-height:20px;font-weight:600}
+  /* kill */
+  .chart svg{width:100%;height:auto;display:block}
+  .killnote{display:flex;align-items:center;gap:12px;margin-top:14px;padding:12px 14px;border-radius:12px;border:1px solid rgba(248,113,113,.35);background:rgba(248,113,113,.07);font-size:13.5px;opacity:0}
+  .flash{position:absolute;inset:0;border-radius:16px;pointer-events:none;box-shadow:inset 0 0 0 2px var(--kill),0 0 60px rgba(248,113,113,.5);opacity:0}
+  /* gates */
+  .gates{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:56px}
+  .gate{padding:26px}
+  .gate .n{display:flex;justify-content:space-between;align-items:center;font-family:var(--mono);font-size:12px;color:var(--accent)}
+  .gate h4{font-size:20px;margin:14px 0 10px;letter-spacing:-.01em}
+  .gate p{font-size:14px;color:var(--muted);line-height:1.6}
+  .gate .tag{display:inline-block;margin-top:18px;font-family:var(--mono);font-size:12px;padding:5px 10px;border-radius:8px;background:#141a26;border:1px solid var(--line2)}
+  /* flagsmith log */
+  .api{padding:8px 0;overflow:hidden}
+  .call{display:grid;grid-template-columns:70px 1fr auto 46px;gap:12px;align-items:center;padding:11px 22px;border-bottom:1px solid var(--line);font-family:var(--mono);font-size:13px;opacity:0}
+  .call:last-child{border-bottom:0}
+  .m{font-weight:700;font-size:11.5px}
+  .GET{color:#7dd3fc}.POST{color:var(--safe)}.DELETE{color:var(--kill)}
+  .call .w{color:var(--dim);font-family:var(--sans);font-size:12.5px;white-space:nowrap}
+  .call .st{font-size:11px;text-align:center;border-radius:6px;padding:2px 0;background:rgba(52,211,153,.12);color:var(--safe)}
+  /* final */
+  .final{text-align:center;padding:120px 0 120px}
+  .final h2{margin:0 auto 18px;font-size:58px;max-width:900px}
+  .final .sub{margin:0 auto}
+  .final .ctas{justify-content:center}
+  .finalbot{width:150px;margin:0 auto 18px}
+  /* live data from this Relay (only when served by the backend) */
+  #runs{display:none}
+  .live-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--safe);margin-right:8px;box-shadow:0 0 0 0 rgba(52,211,153,.6)}
+  .agents{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px;margin-top:40px}
+  .agent{padding:18px}
+  .agent .nm{font-size:13px;color:var(--muted)} .agent .sc{font-family:var(--mono);font-size:34px;font-weight:700;margin:6px 0 4px}
+  .agent .meter{height:6px;border-radius:99px;background:#1c2433;overflow:hidden;margin:10px 0} .agent .meter i{display:block;height:100%;background:linear-gradient(90deg,var(--safe),var(--new))}
+  .agent .wl{font-family:var(--mono);font-size:11.5px;color:var(--dim)}
+  .runs{margin-top:18px;padding:6px 0}
+  .run{display:grid;grid-template-columns:1.4fr 1fr 90px 110px 130px;gap:12px;align-items:center;padding:12px 22px;border-bottom:1px solid var(--line);font-size:13px}
+  .run:last-child{border-bottom:0}
+  .run .f{font-family:var(--mono);font-size:12.5px}
+  .st-pill{font-family:var(--mono);font-size:11px;padding:3px 9px;border-radius:999px;border:1px solid var(--line2);justify-self:start}
+  .empty{padding:22px;color:var(--muted);font-size:14px}
+  footer{border-top:1px solid var(--line);padding:28px 0;color:var(--dim);font-size:13px}
+  footer .wrap{display:flex;justify-content:space-between}
+  /* companion */
+  #buddy{position:fixed;right:26px;bottom:20px;z-index:35;width:92px;cursor:pointer;opacity:0}
+  #bubble{position:fixed;right:126px;bottom:78px;z-index:35;max-width:250px;padding:10px 14px;border-radius:14px 14px 4px 14px;background:#f8fafc;color:#0b1220;font-size:13.5px;font-weight:600;line-height:1.4;box-shadow:0 10px 30px rgba(0,0,0,.4);opacity:0;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+<canvas id="confetti"></canvas>
+<nav><div class="wrap">
+  <a class="logo" href="#"><i></i>Relay Flags</a>
+  <div class="links"><a href="#loop">How it works</a><a href="#live">Experiment</a><a href="#trust">Trust</a><a href="#kill">Kill switch</a><a href="#flagsmith">Flagsmith</a><a href="#runs" id="navLive" style="display:none">Live</a></div>
+  <a class="btn" href="https://github.com/jenish1345/relay-flags">GitHub ↗</a>
+</div></nav>
+
+<div class="wrap">
+  <header class="hero" id="top">
+    <canvas id="flags"></canvas>
+    <div>
+      <span class="pill"><b>●</b> Toggle Wars · Track 02 · Built on Flagsmith</span>
+      <h1>Agents <span class="grad" id="earn">earn</span><br>their rollout.</h1>
+      <p class="lead">AI coding agents turn GitHub issues into pull requests. Every change ships behind a Flagsmith flag, and how many users see it depends on the agent's trust score.</p>
+      <div class="ctas"><a class="btn primary" href="https://github.com/jenish1345/relay-flags">View on GitHub →</a><a class="btn" href="#trust">🎮 Play with trust</a></div>
+      <div class="meta"><span>Old code is the default</span><span>Exposure is earned</span><span>Kill switch built in</span></div>
+    </div>
+    <div class="stage" id="stage">
+      <div class="glow"></div>
+      <div class="peek" id="peekbot"></div>
+      <div class="card hcard" id="hero">
+        <div class="pr">
+          <div class="row" style="justify-content:space-between">
+            <div class="row"><span class="av"></span><div><div class="t">Try "Start your free trial" on signup</div><div class="s">relay-coder opened <span class="mono">#12</span> · Planner → Coder → Reviewer</div></div></div>
+            <span class="badge b-ok" id="h-badge">Reviewed ✓</span>
+          </div>
+        </div>
+        <div class="row flagrow">
+          <div><div class="flagname">relay_signup_cta_copy</div><div style="font-size:12px;color:var(--muted);margin-top:4px" id="h-flagnote">Flag created in Flagsmith · off</div></div>
+          <div class="row"><span class="state" id="h-state">OFF</span><div class="tog" id="h-tog"><i></i></div></div>
+        </div>
+        <div class="split">
+          <div class="lbl"><span>Traffic split (frozen per experiment)</span><span class="mono" id="h-tier">tier: new</span></div>
+          <div class="bar"><div class="a" id="h-a"></div><div class="b" id="h-b"></div></div>
+        </div>
+        <div class="trust3">
+          <div class="stat"><div class="k">Agent trust</div><div class="v" id="h-trust">0.20</div></div>
+          <div class="stat"><div class="k">Win probability</div><div class="v" id="h-win" style="color:var(--safe)">—</div></div>
+          <div class="stat"><div class="k">Signups ↑</div><svg viewBox="0 0 100 30" style="width:100%;height:26px;margin-top:6px"><path id="h-spark" fill="none" stroke="#fbbf24" stroke-width="2.2" stroke-linecap="round"/></svg></div>
+        </div>
+      </div>
+    </div>
+  </header>
+</div>
+
+<section id="loop"><div class="wrap">
+  <div data-reveal><div class="eyebrow">The loop</div>
+  <h2>From issue to 100%, with a flag at every step.</h2>
+  <p class="sub">Comment <span class="mono" style="color:var(--text)">/relay ship</span> on an issue. Three agents plan, code and review the change. A real experiment decides whether it stays.</p></div>
+  <div class="loop" id="loopbox">
+    <div class="rail"><i id="rail"></i></div>
+    <div class="token" id="token"></div>
+    <div class="steps">
+      <div class="step"><div class="dot">💬</div><h4>Issue</h4><p>A maintainer comments /relay ship</p></div>
+      <div class="step"><div class="dot">🧭</div><h4>Plan</h4><p>Files in scope + a flag name</p></div>
+      <div class="step"><div class="dot">⌨️</div><h4>Code</h4><p>New path behind the flag</p></div>
+      <div class="step"><div class="dot">🔍</div><h4>Review</h4><p>Scope + flag wiring checked</p></div>
+      <div class="step"><div class="dot">🚩</div><h4>PR · flag off</h4><p>Merging is safe</p></div>
+      <div class="step"><div class="dot">🧪</div><h4>Experiment</h4><p>Split sized by trust</p></div>
+      <div class="step"><div class="dot">⚖️</div><h4>Kill or approve</h4><p>Errors → off · ≥95% → ask a human</p></div>
+      <div class="step"><div class="dot">🧹</div><h4>Clean-up</h4><p>Flag + losing path removed</p></div>
+    </div>
+  </div>
+</div></section>
+
+<section id="live"><div class="wrap two">
+  <div data-reveal>
+    <div class="eyebrow">Live experiment</div>
+    <h2>Watch version B pull ahead.</h2>
+    <p class="sub">Flagsmith splits real visitors, counts every signup and works out how likely the new code is to be better. Relay reads the numbers every minute.</p>
+    <div class="hint"><button class="ghost-btn" id="replayLive">↻ Replay</button><span>Lines draw as data arrives</span></div>
+  </div>
+  <div class="card chartcard" data-reveal>
+    <div class="row" style="justify-content:space-between"><div class="legend"><span><i style="background:var(--safe)"></i>A · old code</span><span><i style="background:var(--new)"></i>B · new code</span></div><span class="mono" style="font-size:12px;color:var(--muted)">signup conversion · 14 days</span></div>
+    <svg viewBox="0 0 560 250" id="livechart" style="width:100%;display:block;margin-top:10px">
+      <defs>
+        <linearGradient id="bfill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fbbf24" stop-opacity=".28"/><stop offset="1" stop-color="#fbbf24" stop-opacity="0"/></linearGradient>
+        <clipPath id="liveclip"><rect id="liveclipr" x="0" y="0" width="0" height="250"/></clipPath>
+      </defs>
+      <g stroke="rgba(255,255,255,.06)"><line x1="40" y1="40" x2="550" y2="40"/><line x1="40" y1="100" x2="550" y2="100"/><line x1="40" y1="160" x2="550" y2="160"/><line x1="40" y1="220" x2="550" y2="220"/></g>
+      <g fill="#5b6577" font-size="10" font-family="DejaVu Sans Mono,monospace"><text x="4" y="44">13%</text><text x="4" y="104">11%</text><text x="4" y="164">9%</text><text x="4" y="224">7%</text></g>
+      <g clip-path="url(#liveclip)">
+        <path id="bArea" fill="url(#bfill)"/>
+        <path id="aLine" fill="none" stroke="#34d399" stroke-width="2.4" stroke-linejoin="round"/>
+        <path id="bLine" fill="none" stroke="#fbbf24" stroke-width="3" stroke-linejoin="round"/>
+      </g>
+      <circle id="bDot" r="6" fill="#fbbf24"/><circle id="bPulse" r="6" fill="none" stroke="#fbbf24" stroke-width="2"/>
+      <g id="arrowTag"><rect x="-58" y="-42" width="116" height="28" rx="14" fill="#fbbf24"/><text x="0" y="-23" text-anchor="middle" font-size="13" font-weight="700" fill="#0b1220" font-family="Inter,sans-serif" id="arrowTxt">↑ +18% lift</text></g>
+    </svg>
+    <div class="gaugeRow">
+      <div class="tile" style="text-align:center"><div class="k">Win probability</div>
+        <svg viewBox="0 0 120 70" style="width:100%;margin-top:4px"><path d="M10 62 A50 50 0 0 1 110 62" fill="none" stroke="#1c2433" stroke-width="10" stroke-linecap="round"/><path id="gArc" d="M10 62 A50 50 0 0 1 110 62" fill="none" stroke="url(#gg)" stroke-width="10" stroke-linecap="round"/><defs><linearGradient id="gg"><stop offset="0" stop-color="#fbbf24"/><stop offset="1" stop-color="#34d399"/></linearGradient></defs><line id="gNeedle" x1="60" y1="62" x2="60" y2="22" stroke="#e8edf3" stroke-width="3" stroke-linecap="round"/><circle cx="60" cy="62" r="5" fill="#e8edf3"/></svg>
+        <div class="v" id="gVal" style="margin-top:0;color:var(--safe)">50.0%</div></div>
+      <div class="tile"><div class="k">A · old code</div><div class="v" id="aConv">10.0%</div><div class="k" id="aUsers" style="margin-top:6px">0 users</div></div>
+      <div class="tile"><div class="k">B · new code</div><div class="v" id="bConv" style="color:var(--new)">9.5%</div><div class="k" id="bUsers" style="margin-top:6px">0 users</div></div>
+    </div>
+  </div>
+</div></section>
+
+<section id="trust"><div class="wrap two">
+  <div data-reveal>
+    <div class="eyebrow">Trust simulator · try it</div>
+    <h2>New agents start at 5%. Proven ones get 50%.</h2>
+    <p class="sub">Every outcome moves the agent's trust score, and the score decides the share of users its next change reaches. Press the buttons and watch Relay level up, or get knocked down.</p>
+    <div class="hint">👉 <span><b>Win three times</b> to reach the next tier</span></div>
+  </div>
+  <div class="card sim" data-reveal id="simcard">
+    <div class="levelup" id="levelup">LEVEL UP!</div>
+    <div class="k" style="font-size:12px;color:var(--muted)">relay-coder · copy tasks</div>
+    <div class="score"><div class="big" id="simScore">0.20</div><div><div class="tierName" id="simTier">tier: new</div><div class="mono" style="font-size:13px;margin-top:4px">next change reaches <b id="simW" style="color:var(--new)">5%</b> of users</div></div></div>
+    <div class="scale" id="scale">
+      <div class="seg" style="left:0;width:29%"><span>5%</span></div>
+      <div class="seg" style="left:30%;width:19%"><span>10%</span></div>
+      <div class="seg" style="left:50%;width:19%"><span>20%</span></div>
+      <div class="seg" style="left:70%;width:14%"><span>35%</span></div>
+      <div class="seg" style="left:85%;width:15%"><span>50%</span></div>
+      <div class="marker" id="marker"></div>
+    </div>
+    <div class="bar" style="margin-top:28px"><div class="a" id="simA"></div><div class="b" id="simB"></div></div>
+    <div class="acts">
+      <button class="act win" data-ev="win">🏆 Win<small>+15%·(1−s)</small></button>
+      <button class="act loss" data-ev="loss">📉 Loss<small>−10%·s</small></button>
+      <button class="act rej" data-ev="reject">✋ Reject<small>−20%·s</small></button>
+      <button class="act kill" data-ev="kill">💥 Kill<small>−30%·s</small></button>
+    </div>
+    <div class="log" id="simLog"></div>
+  </div>
+</div></section>
+
+<section id="evidence"><div class="wrap two">
+  <div class="card gh" data-reveal id="ghcard">
+    <div class="head"><span class="av"></span><b>relay-flags</b> commented on <span class="mono">#12</span></div>
+    <div class="body">
+      <h3>📊 Version B lifted signups 18%</h3>
+      <div class="tiles">
+        <div class="tile"><div class="k">Win probability</div><div class="v" style="color:var(--safe)">97.2%</div></div>
+        <div class="tile"><div class="k">Lift</div><div class="v">+18%</div></div>
+        <div class="tile"><div class="k">Users on B</div><div class="v">412</div></div>
+      </div>
+      <div class="bar"><div class="a" id="evA"></div><div class="b" id="evB"></div></div>
+      <div class="ask">🙋 Your call: <button class="cmd ok" id="approveBtn">/relay approve</button><button class="cmd no" id="rejectBtn">/relay reject</button></div>
+      <div class="outcome" id="outcome"></div>
+    </div>
+  </div>
+  <div data-reveal>
+    <div class="eyebrow">Evidence, then a human · try it</div>
+    <h2>Flagsmith runs the A/B test. You make the call.</h2>
+    <p class="sub">At ≥95% win probability Relay posts a plain-English result card on the PR and waits. It never sends a change to 100% of users on its own. Go ahead, be the maintainer.</p>
+  </div>
+</div></section>
+
+<section id="kill"><div class="wrap two">
+  <div data-reveal>
+    <div class="eyebrow" style="color:var(--kill)">Kill switch · try it</div>
+    <h2>Errors spike. The flag turns off. No meeting needed.</h2>
+    <p class="sub">Every 10 seconds Relay compares the new path's error rate with the old one. Past the threshold, it ends the experiment with the flag disabled, lowers the agent's trust and explains why on the PR.</p>
+    <div class="hint"><button class="ghost-btn" id="breakBtn" style="color:var(--kill);border-color:rgba(248,113,113,.4)">💥 Break the new code</button></div>
+  </div>
+  <div class="card chart" data-reveal id="killcard" style="padding:22px">
+    <div class="flash" id="kflash"></div>
+    <div class="row" style="justify-content:space-between;font-size:12.5px;color:var(--muted)"><span>Error rate · new code vs old</span><span class="row"><span class="mono" id="k-flag" style="color:var(--new)">ON</span><span class="tog" id="k-tog" style="transform:scale(.8)"><i></i></span></span></div>
+    <svg viewBox="0 0 520 220" id="kchart">
+      <defs><linearGradient id="kg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#f87171" stop-opacity=".35"/><stop offset="1" stop-color="#f87171" stop-opacity="0"/></linearGradient></defs>
+      <g stroke="rgba(255,255,255,.06)"><line x1="0" y1="40" x2="520" y2="40"/><line x1="0" y1="100" x2="520" y2="100"/><line x1="0" y1="160" x2="520" y2="160"/></g>
+      <line x1="0" y1="150" x2="520" y2="150" stroke="#f87171" stroke-dasharray="5 6" stroke-opacity=".7"/>
+      <text x="8" y="143" fill="#f87171" font-size="11" font-family="DejaVu Sans Mono,monospace">threshold 5%</text>
+      <path d="M0 196 L520 196" fill="none" stroke="#34d399" stroke-width="2"/>
+      <path id="k-line" fill="none" stroke="#fbbf24" stroke-width="2.6" stroke-linejoin="round"/>
+      <circle id="k-dot" r="6" fill="#f87171" opacity="0"/>
+      <text id="k-siren" font-size="26" opacity="0">🚨</text>
+    </svg>
+    <div class="killnote" id="k-note">✅ <span>Flag disabled: the new path errored on <b class="mono">64%</b> of requests. Everyone is back on the old code. Trust 0.32 → <b class="mono">0.22</b></span></div>
+  </div>
+</div></section>
+
+<section id="gates"><div class="wrap">
+  <div data-reveal><div class="eyebrow">Where the agent stops</div><h2>Three doors only a human can unlock.</h2></div>
+  <div class="gates">
+    <div class="card gate" data-reveal><div class="n"><span>01</span><svg class="lock" viewBox="0 0 24 24" width="26" height="26"><path class="shackle" d="M7 11V8a5 5 0 0 1 10 0v3" fill="none" stroke="currentColor" stroke-width="2"/><rect x="4.5" y="11" width="15" height="10" rx="2.5" fill="currentColor"/></svg></div><h4>Merge the PR</h4><p>Until then nothing ships. After merging, the flag is still off.</p><span class="tag">you click Merge</span></div>
+    <div class="card gate" data-reveal><div class="n"><span>02</span><svg class="lock" viewBox="0 0 24 24" width="26" height="26"><path class="shackle" d="M7 11V8a5 5 0 0 1 10 0v3" fill="none" stroke="currentColor" stroke-width="2"/><rect x="4.5" y="11" width="15" height="10" rx="2.5" fill="currentColor"/></svg></div><h4>Go to 100%</h4><p>Only after ≥95% win probability, and only for repo admins or maintainers.</p><span class="tag">/relay approve</span></div>
+    <div class="card gate" data-reveal><div class="n"><span>03</span><svg class="lock" viewBox="0 0 24 24" width="26" height="26"><path class="shackle" d="M7 11V8a5 5 0 0 1 10 0v3" fill="none" stroke="currentColor" stroke-width="2"/><rect x="4.5" y="11" width="15" height="10" rx="2.5" fill="currentColor"/></svg></div><h4>Merge the clean-up</h4><p>The Coder removes the flag and the losing code. Merging deletes the flag in Flagsmith.</p><span class="tag">you click Merge</span></div>
+  </div>
+</div></section>
+
+<section id="flagsmith"><div class="wrap two">
+  <div data-reveal>
+    <div class="eyebrow">Built on Flagsmith</div>
+    <h2>The flag is the safety net. The experiment is the decision.</h2>
+    <p class="sub">Self-hosted Flagsmith with Experimentation. Every call is logged as structured JSON, so you can watch the whole loop happen live.</p>
+  </div>
+  <div class="card api" data-reveal id="apilog">
+    <div class="call"><span class="m POST">POST</span><span>/projects/{p}/features/</span><span class="w">flag, off</span><span class="st">201</span></div>
+    <div class="call"><span class="m POST">POST</span><span>/features/{id}/mv-options/</span><span class="w">treatment</span><span class="st">201</span></div>
+    <div class="call"><span class="m POST">POST</span><span>/environments/{e}/experiments/</span><span class="w">split from trust</span><span class="st">201</span></div>
+    <div class="call"><span class="m POST">POST</span><span>/experiments/{id}/start/</span><span class="w">on merge</span><span class="st">200</span></div>
+    <div class="call"><span class="m GET">GET</span><span>/experiments/{id}/results/</span><span class="w">win probability</span><span class="st">200</span></div>
+    <div class="call"><span class="m POST">POST</span><span>/experiments/{id}/complete/</span><span class="w">off · A · B</span><span class="st">200</span></div>
+    <div class="call"><span class="m DELETE">DELETE</span><span>/projects/{p}/features/{id}/</span><span class="w">after clean-up</span><span class="st">204</span></div>
+  </div>
+</div></section>
+
+<section id="runs"><div class="wrap">
+  <div data-reveal><div class="eyebrow"><span class="live-dot" id="liveDot"></span>Live from this Relay</div>
+  <h2>Real agents. Real scores.</h2>
+  <p class="sub">Read straight from this Relay's database: every agent's trust score and the latest runs from <span class="mono" style="color:var(--text)">/relay ship</span> to clean-up. Refreshes every 15 seconds.</p></div>
+  <div class="agents" id="agentCards"></div>
+  <div class="card runs" id="runList"></div>
+</div></section>
+
+<div class="wrap final" id="final">
+  <div class="finalbot" id="finalbot"></div>
+  <h2>Ship like the agent has to <span class="grad">earn it.</span></h2>
+  <p class="sub">Open source. Runs locally with one <span class="mono" style="color:var(--text)">docker compose up</span>.</p>
+  <div class="ctas"><a class="btn primary" href="https://github.com/jenish1345/relay-flags">Get the code →</a><a class="btn" href="https://github.com/jenish1345/relay-flags-demo">See agent PRs</a></div>
+</div>
+<footer><div class="wrap"><span>Relay Flags · Toggle Wars 2026 · psst, type <span class="mono" style="color:var(--text)">ship</span> anywhere</span><span class="mono">MIT</span></div></footer>
+
+<div id="buddy"></div>
+<div id="bubble"></div>
+
+<script>
+(() => {
+  // ═══ clock: real time when browsing, film time when recording (window.__film) ═══
+  let filmT = null;
+  const now = () => (filmT ?? performance.now());
+  const $ = (id) => document.getElementById(id);
+  const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+  const ease = (x) => 1 - Math.pow(1 - clamp(x), 3);
+  const easeIO = (x) => { x = clamp(x); return x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+  const back = (x) => { x = clamp(x); const c = 1.9; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const seg = (t, a, b) => clamp((t - a) / (b - a));
+  const rnd = (s) => { const x = Math.sin(s * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+
+  // ═══ Relay, the mascot (original SVG) ═══
+  const NS = 'http://www.w3.org/2000/svg';
+  function makeBot(host) {
+    host.innerHTML = `<svg viewBox="0 0 120 150" style="width:100%;overflow:visible">
+      <defs><linearGradient id="hg${host.id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a7f3d0"/><stop offset="1" stop-color="#5eead4"/></linearGradient></defs>
+      <ellipse class="shadow" cx="60" cy="144" rx="30" ry="5" fill="rgba(0,0,0,.35)"/>
+      <g class="all">
+        <g class="armL"><path d="M34 104 Q20 110 18 122" stroke="#5eead4" stroke-width="7" stroke-linecap="round" fill="none"/></g>
+        <g class="armR"><path d="M86 104 Q100 110 102 122" stroke="#5eead4" stroke-width="7" stroke-linecap="round" fill="none"/></g>
+        <rect x="34" y="92" width="52" height="40" rx="14" fill="url(#hg${host.id})"/>
+        <path d="M54 104 L54 120 M54 104 L68 108 L54 112" stroke="#0b3b33" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        <line x1="60" y1="22" x2="60" y2="6" stroke="#94a3b8" stroke-width="3" stroke-linecap="round"/>
+        <path class="flag" d="M60 4 L84 10 L60 17 Z" fill="#fbbf24"/>
+        <rect x="14" y="20" width="92" height="76" rx="28" fill="url(#hg${host.id})"/>
+        <rect x="26" y="33" width="68" height="50" rx="18" fill="#0b1220"/>
+        <ellipse cx="36" cy="70" rx="7" ry="4" fill="#f9a8d4" opacity=".55"/><ellipse cx="84" cy="70" rx="7" ry="4" fill="#f9a8d4" opacity=".55"/>
+        <g class="eyesIdle"><ellipse class="eL" cx="47" cy="56" rx="5" ry="7" fill="#a7f3d0"/><ellipse class="eR" cx="73" cy="56" rx="5" ry="7" fill="#a7f3d0"/></g>
+        <g class="eyesHappy" style="display:none"><path d="M41 58 Q47 49 53 58 M67 58 Q73 49 79 58" stroke="#a7f3d0" stroke-width="3.5" fill="none" stroke-linecap="round"/></g>
+        <g class="eyesScared" style="display:none"><circle cx="47" cy="55" r="7" fill="#f8fafc"/><circle cx="73" cy="55" r="7" fill="#f8fafc"/><circle cx="47" cy="56" r="2.6" fill="#0b1220"/><circle cx="73" cy="56" r="2.6" fill="#0b1220"/></g>
+        <path class="mouth" d="M54 69 Q60 74 66 69" stroke="#a7f3d0" stroke-width="3" fill="none" stroke-linecap="round"/>
+        <path class="sweat" d="M100 30 Q106 40 100 44 Q94 40 100 30 Z" fill="#7dd3fc" style="display:none"/>
+      </g></svg>`;
+    const q = (s) => host.querySelector(s);
+    const el = { all: q('.all'), sh: q('.shadow'), flag: q('.flag'), aL: q('.armL'), aR: q('.armR'), idle: q('.eyesIdle'), happy: q('.eyesHappy'), scared: q('.eyesScared'), eL: q('.eL'), eR: q('.eR'), mouth: q('.mouth'), sweat: q('.sweat') };
+    const MOUTH = { idle: 'M54 69 Q60 74 66 69', happy: 'M50 67 Q60 79 70 67', scared: 'M55 72 Q60 66 65 72', wow: 'M57 70 Q60 76 63 70 Q60 64 57 70' };
+    return {
+      update(t, mood = 'idle', look = [0, 0], opts = {}) {
+        const s = t / 1000;
+        const jump = opts.jump ?? 0; // 0..1 progress of a hop
+        const hop = jump > 0 && jump < 1 ? Math.sin(jump * Math.PI) * 26 : 0;
+        const dance = mood === 'happy' ? Math.sin(s * 12) * 4 : 0;
+        const shiver = mood === 'scared' ? Math.sin(s * 60) * 1.6 : 0;
+        const bob = Math.sin(s * 2.4) * 3;
+        el.all.setAttribute('transform', `translate(${shiver} ${bob - hop}) rotate(${dance} 60 90)`);
+        el.sh.setAttribute('rx', String(30 - (bob + hop) * .35));
+        el.flag.setAttribute('transform', `skewY(${Math.sin(s * 5) * 8}) `);
+        el.flag.setAttribute('fill', mood === 'scared' ? '#f87171' : mood === 'happy' ? '#34d399' : '#fbbf24');
+        const wave = opts.wave ? Math.sin(s * 10) * 28 - 40 : mood === 'happy' ? -60 + Math.sin(s * 14) * 20 : 0;
+        el.aR.setAttribute('transform', `rotate(${wave} 86 104)`);
+        el.aL.setAttribute('transform', `rotate(${mood === 'happy' ? 60 - Math.sin(s * 14) * 20 : 0} 34 104)`);
+        el.idle.style.display = mood === 'idle' || mood === 'wow' ? '' : 'none';
+        el.happy.style.display = mood === 'happy' ? '' : 'none';
+        el.scared.style.display = mood === 'scared' ? '' : 'none';
+        el.sweat.style.display = mood === 'scared' ? '' : 'none';
+        el.sweat.setAttribute('transform', `translate(0 ${(s * 30) % 12})`);
+        el.mouth.setAttribute('d', MOUTH[mood] || MOUTH.idle);
+        // blink every ~3.2 s; pupils look toward the target
+        const blink = (s % 3.2) < .12 ? .12 : 1;
+        const [lx, ly] = look;
+        for (const [e, cx] of [[el.eL, 47], [el.eR, 73]]) {
+          e.setAttribute('cx', String(cx + lx * 4)); e.setAttribute('cy', String(56 + ly * 3));
+          e.setAttribute('ry', String(7 * blink));
+        }
+      },
+    };
+  }
+  const peek = makeBot($('peekbot'));
+  const buddy = makeBot($('buddy'));
+  const finalBot = makeBot($('finalbot'));
+  const tokenBot = makeBot($('token'));
+
+  // ═══ shared reactions ═══
+  const fx = { mood: null, moodUntil: 0, say: null, sayUntil: 0, jumpAt: -1e9 };
+  function react(mood, text, ms = 2600) { const t = now(); fx.mood = mood; fx.moodUntil = t + ms; if (text) { fx.say = text; fx.sayUntil = t + ms + 400; } }
+
+  // ═══ confetti: deterministic bursts drawn from (time − start) ═══
+  const cv = $('confetti'), cx = cv.getContext('2d');
+  const bursts = [];
+  const COLORS = ['#34d399', '#fbbf24', '#a5b4fc', '#f9a8d4', '#7dd3fc', '#f8fafc'];
+  function confetti(x, y, n = 90, spread = 1) { bursts.push({ x, y, n, t0: now(), seed: bursts.length * 13.7 + 1, spread }); }
+  function confettiAt(el, n) { const r = el.getBoundingClientRect(); confetti(r.left + r.width / 2, r.top + r.height / 3, n); }
+  function drawConfetti(t) {
+    const dpr = devicePixelRatio || 1;
+    if (cv.width !== innerWidth * dpr) { cv.width = innerWidth * dpr; cv.height = innerHeight * dpr; }
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, innerWidth, innerHeight);
+    for (const b of bursts) {
+      const dt = (t - b.t0) / 1000; if (dt < 0 || dt > 2.4) continue;
+      for (let i = 0; i < b.n; i++) {
+        const r1 = rnd(b.seed + i), r2 = rnd(b.seed + i * 3.1), r3 = rnd(b.seed + i * 7.7);
+        const ang = -Math.PI / 2 + (r1 - .5) * 2.4 * b.spread, sp = 380 + r2 * 520;
+        const x = b.x + Math.cos(ang) * sp * dt * .9 + Math.sin(dt * 6 + i) * 10;
+        const y = b.y + Math.sin(ang) * sp * dt + 900 * dt * dt * .5;
+        cx.save(); cx.globalAlpha = clamp(1.6 - dt * .75); cx.translate(x, y); cx.rotate(dt * (4 + r3 * 8) + i);
+        cx.fillStyle = COLORS[i % COLORS.length]; if (i % 3) cx.fillRect(-4, -2.5, 8, 5); else { cx.beginPath(); cx.moveTo(0, -5); cx.lineTo(5, 3); cx.lineTo(-5, 3); cx.fill(); }
+        cx.restore();
+      }
+    }
+  }
+
+  // ═══ hero: floating flags, card loop, peeking bot ═══
+  const fcv = $('flags'), fctx = fcv.getContext('2d');
+  function drawFlags(t) {
+    const r = fcv.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+    if (fcv.width !== Math.round(r.width * dpr)) { fcv.width = r.width * dpr; fcv.height = r.height * dpr; }
+    fctx.setTransform(dpr, 0, 0, dpr, 0, 0); fctx.clearRect(0, 0, r.width, r.height);
+    for (let i = 0; i < 26; i++) {
+      const sp = 14 + rnd(i) * 26, H = r.height + 60;
+      const y = H - ((t / 1000 * sp + rnd(i + 9) * H) % H) - 30;
+      const x = rnd(i + 3) * r.width + Math.sin(t / 1000 * .8 + i) * 14;
+      const a = .10 + rnd(i + 5) * .22, s = 6 + rnd(i + 7) * 7, w = Math.sin(t / 1000 * 4 + i) * 2;
+      fctx.globalAlpha = a * clamp((r.height - y) / 120) * clamp(y / 80);
+      fctx.strokeStyle = '#94a3b8'; fctx.lineWidth = 1.2; fctx.beginPath(); fctx.moveTo(x, y); fctx.lineTo(x, y + s * 2.2); fctx.stroke();
+      fctx.fillStyle = i % 3 ? '#34d399' : '#fbbf24'; fctx.beginPath(); fctx.moveTo(x, y); fctx.lineTo(x + s * 1.6, y + s * .5 + w); fctx.lineTo(x, y + s); fctx.fill();
+    }
+    fctx.globalAlpha = 1;
+  }
+  let mouse = null;
+  addEventListener('mousemove', (e) => (mouse = [e.clientX, e.clientY]));
+  function heroAt(ms) {
+    const t = (ms % 9000) / 1000;
+    const merged = t > 1.4;
+    $('h-badge').className = 'badge ' + (merged ? 'b-merged' : 'b-ok');
+    $('h-badge').textContent = merged ? 'Merged' : 'Reviewed ✓';
+    const on = ease(seg(t, 2.0, 2.5));
+    const tog = $('h-tog');
+    tog.style.background = `rgb(${lerp(42, 251, on)},${lerp(49, 191, on)},${lerp(64, 36, on)})`;
+    tog.firstElementChild.style.transform = `translateX(${19 * on}px)`;
+    $('h-state').textContent = on > .5 ? 'EXPERIMENT' : 'OFF';
+    $('h-state').style.color = on > .5 ? 'var(--new)' : 'var(--muted)';
+    $('h-flagnote').textContent = on > .5 ? 'Experiment running · split frozen' : merged ? 'Merged · deploying…' : 'Flag created in Flagsmith · off';
+    const k = t < 3.2 ? 0 : t < 5.6 ? back(seg(t, 3.2, 4.0)) : 1 + back(seg(t, 5.6, 6.4));
+    const trust = k <= 1 ? lerp(.20, .51, k) : lerp(.51, .86, k - 1);
+    const w = clamp(k <= 1 ? lerp(5, 20, k) : lerp(20, 50, k - 1), 3, 60);
+    $('h-trust').textContent = trust.toFixed(2);
+    $('h-a').style.width = (100 - w) + '%'; $('h-b').style.width = w + '%';
+    $('h-a').textContent = `A · old code ${Math.round(100 - w)}%`; $('h-b').textContent = `B ${Math.round(w)}%`;
+    $('h-tier').textContent = 'tier: ' + (trust >= .85 ? 'highly trusted ⭐' : trust >= .5 ? 'established' : trust >= .3 ? 'probation' : 'new');
+    const wp = on < .5 ? null : lerp(.5, .972, ease(seg(t, 2.5, 6.5)));
+    $('h-win').textContent = wp === null ? '—' : (wp * 100).toFixed(1) + '%';
+    // sparkline trending up
+    const n = Math.floor(lerp(2, 20, seg(t, 2.4, 7.5)));
+    let d = ''; for (let i = 0; i < n; i++) { const x = i * 5.2, y = 26 - i * 1.05 - Math.sin(i * 1.7) * 2.4; d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1); }
+    $('h-spark').setAttribute('d', d);
+    const fade = t > 8.6 ? 1 - seg(t, 8.6, 9) : t < .3 ? seg(t, 0, .3) : 1;
+    $('hero').style.opacity = String(.4 + .6 * fade);
+    // card tilt toward the mouse (or a slow sway while filming)
+    const r = $('stage').getBoundingClientRect();
+    const [mx, my] = filmT !== null || !mouse ? [Math.sin(ms / 1400) * .5, Math.cos(ms / 1700) * .3] : [clamp((mouse[0] - (r.left + r.width / 2)) / 500, -1, 1), clamp((mouse[1] - (r.top + r.height / 2)) / 400, -1, 1)];
+    $('hero').style.transform = `rotateY(${mx * 6}deg) rotateX(${-my * 5}deg)`;
+    $('earn').style.backgroundPosition = `${(ms / 40) % 200}% 0`;
+    return [mx, my, t];
+  }
+
+  // ═══ scroll helpers ═══
+  const seen = new Map();
+  function seenAt(el, frac = .78) { const r = el.getBoundingClientRect(); if (!seen.has(el) && r.top < innerHeight * frac) seen.set(el, now()); return seen.get(el); }
+  const reveals = [...document.querySelectorAll('[data-reveal]')];
+  const steps = [...document.querySelectorAll('.step')];
+
+  // ═══ live experiment chart (time-based once in view, upward trend) ═══
+  const A = [10.1, 9.8, 10.2, 9.9, 10.0, 10.3, 9.9, 10.1, 9.8, 10.0, 10.2, 9.9, 10.1, 10.0, 10.0];
+  const B = [9.4, 9.9, 9.6, 10.3, 10.6, 10.4, 11.0, 11.2, 10.9, 11.5, 11.4, 11.8, 11.6, 12.0, 11.9];
+  const px = (i) => 40 + i * (510 / 14), py = (v) => 220 - (v - 7) * 30;
+  const pathOf = (arr) => arr.map((v, i) => (i ? 'L' : 'M') + px(i).toFixed(1) + ' ' + py(v).toFixed(1)).join(' ');
+  $('aLine').setAttribute('d', pathOf(A)); $('bLine').setAttribute('d', pathOf(B));
+  $('bArea').setAttribute('d', pathOf(B) + ` L${px(14)} 220 L${px(0)} 220 Z`);
+  let liveStart = null;
+  $('replayLive').onclick = () => (liveStart = now());
+  function drawLive(t) {
+    const s0 = seenAt($('livechart'), .8); if (s0 === undefined) return;
+    if (liveStart === null || liveStart < s0) liveStart = s0;
+    const p = clamp((t - liveStart) / 3800);
+    const pe = easeIO(p);
+    $('liveclipr').setAttribute('width', String(40 + 510 * pe + 4));
+    const fi = pe * 14, i0 = Math.floor(fi), f = fi - i0;
+    const bv = lerp(B[i0], B[Math.min(14, i0 + 1)], f);
+    const X = px(fi), Y = py(bv);
+    for (const id of ['bDot', 'bPulse']) { $(id).setAttribute('cx', X); $(id).setAttribute('cy', Y); }
+    const pulse = ((t / 1000) % 1.4) / 1.4;
+    $('bPulse').setAttribute('r', String(6 + pulse * 14)); $('bPulse').setAttribute('opacity', String(1 - pulse));
+    const tagP = back(seg(p, .82, 1));
+    $('arrowTag').setAttribute('transform', `translate(${Math.min(X - 24, 486)} ${Y - 6 - Math.abs(Math.sin(t / 300)) * 5 * tagP}) scale(${tagP})`);
+    $('arrowTag').style.opacity = String(seg(p, .8, .9));
+    const wp = lerp(.5, .972, pe);
+    $('gVal').textContent = (wp * 100).toFixed(1) + '%';
+    const len = $('gArc').getTotalLength(); $('gArc').style.strokeDasharray = len; $('gArc').style.strokeDashoffset = len * (1 - wp);
+    $('gNeedle').setAttribute('transform', `rotate(${-90 + wp * 180} 60 62)`);
+    $('aConv').textContent = lerp(10.0, 10.0, pe).toFixed(1) + '%'; $('bConv').textContent = bv.toFixed(1) + '%';
+    $('aUsers').textContent = Math.round(7830 * pe).toLocaleString() + ' users'; $('bUsers').textContent = Math.round(412 * pe) + ' users';
+    return p;
+  }
+
+  // ═══ trust simulator ═══
+  const TIERS = [[0, 5, 'new'], [.3, 10, 'probation'], [.5, 20, 'established'], [.7, 35, 'trusted'], [.85, 50, 'highly trusted ⭐']];
+  const tierOf = (s) => TIERS.filter((x) => s >= x[0]).pop();
+  const STEP = { win: .15, loss: .10, reject: .20, kill: .30 };
+  const sim = { from: .2, to: .2, t0: 0, log: [], shakeAt: -1e9, upAt: -1e9 };
+  const simVal = (t) => lerp(sim.from, sim.to, back(seg(t - sim.t0, 0, 700)));
+  function simEvent(ev) {
+    const t = now(), cur = simVal(t);
+    const next = Math.round(clamp(ev === 'win' ? cur + STEP.win * (1 - cur) : cur - STEP[ev] * cur) * 1000) / 1000;
+    const before = tierOf(cur), after = tierOf(next);
+    Object.assign(sim, { from: cur, to: next, t0: t });
+    sim.log.unshift(`${ev} ${cur.toFixed(2)}→${next.toFixed(2)}`); sim.log = sim.log.slice(0, 4);
+    $('simLog').innerHTML = sim.log.map((x, i) => `<span style="opacity:${1 - i * .2}">${x}</span>`).join('');
+    if (after[1] > before[1]) { sim.upAt = t; confettiAt($('simcard'), 110); react('happy', `Level up! My changes now reach ${after[1]}% 🎉`); }
+    else if (ev === 'win') react('happy', 'Yay, a win! ✨', 1500);
+    else if (ev === 'kill') { sim.shakeAt = t; react('scared', 'Eek! Flag off, everyone safe. 😅'); }
+    else react('scared', ev === 'reject' ? "Fair. I'll do better. 🙏" : 'Control won this one.', 1800);
+  }
+  document.querySelectorAll('.act').forEach((b) => (b.onclick = () => simEvent(b.dataset.ev)));
+  function drawSim(t) {
+    const v = simVal(t), tier = tierOf(clamp(v));
+    $('simScore').textContent = clamp(v).toFixed(2);
+    $('simTier').textContent = 'tier: ' + tier[2];
+    $('simW').textContent = tier[1] + '%';
+    $('marker').style.left = clamp(v) * 100 + '%';
+    document.querySelectorAll('#scale .seg').forEach((s, i) => s.classList.toggle('on', TIERS[i][1] === tier[1]));
+    const w = tier[1];
+    $('simA').style.width = (100 - w) + '%'; $('simB').style.width = w + '%';
+    $('simA').textContent = `A · old code ${100 - w}%`; $('simB').textContent = `B ${w}%`;
+    const sh = seg(t - sim.shakeAt, 0, 600); const amp = sh < 1 ? (1 - sh) * 10 : 0;
+    $('simcard').style.translate = `${Math.sin((t - sim.shakeAt) / 25) * amp}px 0`;
+    $('simcard').style.boxShadow = amp ? `0 0 0 2px rgba(248,113,113,${amp / 10}),0 30px 80px rgba(0,0,0,.45)` : '';
+    const up = seg(t - sim.upAt, 0, 1800);
+    $('levelup').style.opacity = String(up > 0 && up < 1 ? Math.min(1, (1 - up) * 3) : 0);
+    $('levelup').style.transform = `translateY(${-up * 14}px) scale(${1 + Math.sin(up * Math.PI) * .2})`;
+  }
+
+  // ═══ evidence: approve / reject ═══
+  const ev = { state: 'waiting', t0: 0 };
+  $('approveBtn').onclick = () => { if (ev.state === 'approved') return; Object.assign(ev, { state: 'approved', t0: now() }); confettiAt($('ghcard'), 150); react('happy', 'Shipped to everyone! Thank you! 🥳'); };
+  $('rejectBtn').onclick = () => { Object.assign(ev, { state: 'rejected', t0: now() }); react('scared', 'Back to the old code. Lesson learned!'); };
+  function drawEvidence(t) {
+    const p = back(seg(t - ev.t0, 0, 900));
+    const w = ev.state === 'approved' ? lerp(5, 100, p) : ev.state === 'rejected' ? lerp(5, 0, p) : 5;
+    $('evA').style.width = (100 - w) + '%'; $('evB').style.width = w + '%';
+    $('evA').textContent = w > 92 ? '' : `A · old code ${Math.round(100 - w)}%`;
+    $('evB').textContent = w < 4 ? '' : w > 92 ? 'B · new code → 100% of users 🎉' : `B ${Math.round(w)}%`;
+    $('outcome').textContent = ev.state === 'approved' ? '✅ Approved. Winner rolled out, clean-up PR opening, trust 0.20 → 0.32' : ev.state === 'rejected' ? '↩️ Rejected. Everyone on version A, trust 0.50 → 0.40' : '';
+    $('outcome').style.color = ev.state === 'approved' ? 'var(--safe)' : 'var(--new)';
+  }
+
+  // ═══ kill switch (auto on view, replay with the button) ═══
+  const KP = [[0, 194], [40, 193], [80, 195], [120, 192], [160, 194], [200, 191], [240, 184], [280, 150], [320, 96], [350, 62], [380, 186], [420, 196], [470, 196], [520, 196]];
+  let killStart = null, killFired = false;
+  $('breakBtn').onclick = () => { killStart = now(); killFired = false; };
+  function drawKill(t) {
+    const s0 = seenAt($('kchart'), .72); if (s0 === undefined) return;
+    if (killStart === null || killStart < s0) { killStart = s0 + 400; killFired = false; }
+    const p = clamp((t - killStart) / 4200);
+    const fi = p * (KP.length - 1), i0 = Math.floor(fi), f = fi - i0;
+    let d = ''; for (let i = 0; i <= i0 && i < KP.length; i++) d += (i ? 'L' : 'M') + KP[i][0] + ' ' + KP[i][1];
+    if (i0 < KP.length - 1) d += ` L${lerp(KP[i0][0], KP[i0 + 1][0], f)} ${lerp(KP[i0][1], KP[i0 + 1][1], f)}`;
+    $('k-line').setAttribute('d', d);
+    const fireT = killStart + 4200 * (9 / 13);
+    const fired = t >= fireT;
+    if (fired && !killFired && t - fireT < 1500) { killFired = true; react('scared', 'Errors! Flag OFF. Phew, users are safe. 😮‍💨'); }
+    const fp = seg(t - fireT, 0, 700);
+    $('k-dot').setAttribute('cx', 350); $('k-dot').setAttribute('cy', 62); $('k-dot').setAttribute('opacity', fired ? '1' : '0');
+    $('k-dot').setAttribute('r', String(6 + (fired ? Math.abs(Math.sin((t - fireT) / 160)) * 3 : 0)));
+    $('k-siren').setAttribute('x', 362); $('k-siren').setAttribute('y', 58); $('k-siren').setAttribute('opacity', fired ? '1' : '0');
+    $('k-siren').setAttribute('transform', `rotate(${fired ? Math.sin((t - fireT) / 70) * 12 * (1 - seg(t - fireT, 0, 2500)) : 0} 376 48)`);
+    $('kflash').style.opacity = String(fired ? (1 - fp) * .9 + (Math.sin((t - fireT) / 120) > 0 && t - fireT < 900 ? .3 : 0) : 0);
+    const off = fired ? ease(fp) : 0;
+    $('k-tog').style.background = off ? `rgb(${lerp(251, 70, off)},${lerp(191, 76, off)},${lerp(36, 90, off)})` : 'rgb(251,191,36)';
+    $('k-tog').firstElementChild.style.transform = `translateX(${19 * (1 - off)}px)`;
+    $('k-flag').textContent = fired ? 'OFF' : 'ON'; $('k-flag').style.color = fired ? 'var(--kill)' : 'var(--new)';
+    $('k-note').style.opacity = String(seg(t - fireT, 300, 900));
+    $('k-note').style.transform = `translateY(${(1 - seg(t - fireT, 300, 900)) * 10}px)`;
+  }
+
+  // ═══ gates unlock, Flagsmith log types in ═══
+  function drawGates(t) {
+    document.querySelectorAll('.gate').forEach((g, i) => {
+      const r = g.getBoundingClientRect();
+      const p = back(seg(innerHeight - r.top, 260 + i * 70, 420 + i * 70));
+      const sh = g.querySelector('.shackle'), lock = g.querySelector('.lock');
+      sh.setAttribute('transform', `translate(${p * 3} ${-p * 4}) rotate(${p * 28} 17 11)`);
+      lock.style.color = p > .5 ? '#34d399' : '#5b6577';
+    });
+  }
+  function drawApi(t) {
+    const s0 = seenAt($('apilog'), .75); const rows = $('apilog').children;
+    for (let i = 0; i < rows.length; i++) {
+      const p = s0 === undefined ? 0 : ease(seg(t - s0, 250 + i * 330, 600 + i * 330));
+      rows[i].style.opacity = String(p); rows[i].style.transform = `translateX(${(1 - p) * 26}px)`;
+      const st = rows[i].lastElementChild, sp = back(seg(t - (s0 ?? 1e12), 520 + i * 330, 780 + i * 330));
+      st.style.transform = `scale(${sp})`;
+    }
+  }
+
+  // ═══ companion buddy + speech bubble ═══
+  const LINES = [['loop', "Hi, I'm Relay! I plan, code and review. Then I wait for you. 🙂"], ['live', 'Look! Version B is going up ↑'], ['trust', 'Press Win and help me level up! 🎮'], ['evidence', "Your call, boss. Approve? 👀"], ['kill', 'If I break something, my flag turns off.'], ['gates', 'Some doors only humans can open 🔒'], ['flagsmith', 'Every move goes through Flagsmith 🚩'], ['runs', 'These are my real scores. Be nice! 😊'], ['final', 'Thanks for reviewing! Type "ship" for a surprise 🎉']];
+  $('buddy').onclick = () => { fx.jumpAt = now(); confettiAt($('buddy'), 40); react('happy', ['Beep boop! 🤖', 'I earn my rollouts! 💪', 'Ship it? Only if it wins. 📈'][Math.floor(rnd(now()) * 3)], 1600); };
+  let typed = '';
+  addEventListener('keydown', (e) => { typed = (typed + e.key.toLowerCase()).slice(-4); if (typed === 'ship') { confetti(innerWidth / 2, innerHeight * .6, 220, 1.4); fx.jumpAt = now(); react('happy', '🚀 /relay ship! Here we go!', 2600); } });
+
+  function currentLine() {
+    let line = null;
+    for (const [id, txt] of LINES) { const el = $(id); if (el.offsetParent === null) continue; if (el.getBoundingClientRect().top < innerHeight * .55) line = txt; }
+    return line;
+  }
+
+  // ═══ frame: everything is a function of (time, scroll) ═══
+  function frame() {
+    const t = now(), vh = innerHeight, sy = scrollY;
+    const doc = document.documentElement.scrollHeight - vh;
+    $('progress').style.width = (sy / Math.max(1, doc)) * 100 + '%';
+    drawFlags(t);
+    const [mx, my] = heroAt(t);
+    // peeking bot: waves at the start of each hero loop, looks at the cursor or the card
+    const ht = (t % 9000) / 1000;
+    let look = [-.6 + mx * .3, .6];
+    if (mouse && filmT === null) { const r = $('peekbot').getBoundingClientRect(); look = [clamp((mouse[0] - r.left - r.width / 2) / 300, -1, 1), clamp((mouse[1] - r.top - 60) / 300, -1, 1)]; }
+    const heroMood = ht > 6.4 && ht < 8.4 ? 'happy' : ht > 2 && ht < 2.8 ? 'wow' : 'idle';
+    peek.update(t, heroMood, look, { wave: ht < 1.6 });
+
+    for (const el of reveals) {
+      const r = el.getBoundingClientRect();
+      const p = ease(seg(vh - r.top, 40, 280));
+      el.style.opacity = String(p);
+      el.style.transform = `translateY(${(1 - p) * 34}px) scale(${.97 + .03 * p})`;
+    }
+    // loop rail + riding bot token
+    const lb = $('loopbox').getBoundingClientRect();
+    const lp = seg(vh - lb.top, 60, vh * .58);
+    $('rail').style.width = lp * 100 + '%';
+    const railW = lb.width - 56;
+    $('token').style.transform = `translate(${8 + lp * railW}px, ${-46 + Math.sin(t / 180) * 2}px)`;
+    tokenBot.update(t, lp >= .99 ? 'happy' : 'idle', [1, 0]);
+    steps.forEach((s, i) => {
+      const on = lp * (steps.length - 1) >= i - .02;
+      const pop = back(seg(lp * (steps.length - 1) - i + .02, 0, .35));
+      const dot = s.firstElementChild;
+      dot.style.transform = `scale(${on ? .9 + .1 * pop : .9})`;
+      const warn = i === 5 || i === 6;
+      dot.style.borderColor = on ? (warn ? 'rgba(251,191,36,.6)' : 'rgba(52,211,153,.6)') : '';
+      dot.style.boxShadow = on ? `0 0 0 4px ${warn ? 'rgba(251,191,36,.08)' : 'rgba(52,211,153,.08)'},0 0 24px ${warn ? 'rgba(251,191,36,.25)' : 'rgba(52,211,153,.25)'}` : '';
+    });
+    const liveP = drawLive(t);
+    if (liveP !== undefined && liveP > .82 && !fx.liveCheered) { fx.liveCheered = true; react('happy', 'B is winning! 97% sure ↑📈', 2200); }
+    drawSim(t); drawEvidence(t); drawKill(t); drawGates(t); drawApi(t);
+
+    // buddy
+    const bShow = seg(sy, vh * .55, vh * .8);
+    $('buddy').style.opacity = String(bShow);
+    const timedMood = t < fx.moodUntil ? fx.mood : null;
+    const jump = seg(t - fx.jumpAt, 0, 600);
+    const fin = $('final').getBoundingClientRect();
+    buddy.update(t, timedMood || 'idle', [-1, -.2], { jump: jump > 0 && jump < 1 ? jump : 0, wave: fin.top < vh * .7 });
+    const text = t < fx.sayUntil ? fx.say : currentLine();
+    const bub = $('bubble');
+    if (text !== bub.dataset.txt) { bub.dataset.txt = text || ''; bub.textContent = text || ''; bub.dataset.t0 = t; }
+    const bp = back(seg(t - Number(bub.dataset.t0 || 0), 0, 380));
+    bub.style.opacity = String(text ? bShow * clamp(bp) : 0);
+    bub.style.transform = `scale(${.8 + .2 * bp}) translateY(${(1 - bp) * 8}px)`;
+    bub.style.transformOrigin = '100% 100%';
+    // final bot
+    const fp = seg(vh - fin.top, 100, 400);
+    finalBot.update(t, fp > .6 ? 'happy' : 'idle', [0, 0], { jump: fp > .6 ? ((t / 1000) % 1.6) / 1.6 : 0 });
+
+    const pd = ((t / 1000) % 1.6) / 1.6; $('liveDot').style.boxShadow = `0 0 0 ${pd * 8}px rgba(52,211,153,${.5 * (1 - pd)})`;
+    drawConfetti(t);
+  }
+
+  // ═══ live data: /api/public/summary exists only when the Relay backend serves this page ═══
+  const STATUS = { pr_open: ['PR open', 'var(--accent)'], deploying: ['deploying', 'var(--accent)'], experiment_running: ['experiment', 'var(--new)'], awaiting_approval: ['needs you 🙋', 'var(--new)'], rolled_out: ['rolled out', 'var(--safe)'], cleanup_pr_open: ['clean-up PR', 'var(--safe)'], done: ['done ✓', 'var(--safe)'], killed: ['killed 🚨', 'var(--kill)'], rejected: ['rejected', 'var(--kill)'], lost: ['control won', 'var(--muted)'], failed: ['failed', 'var(--kill)'] };
+  const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  async function loadLive() {
+    let d;
+    try { const r = await fetch('/api/public/summary', { cache: 'no-store' }); if (!r.ok) return; d = await r.json(); } catch { return; }
+    $('runs').style.display = 'block'; $('navLive').style.display = '';
+    $('agentCards').innerHTML = d.agents.length ? d.agents.map((a) => `<div class="card agent"><div class="nm">${esc(a.agent)} · ${esc(a.taskType)} tasks</div>
+      <div class="sc">${a.score.toFixed(2)}</div><div class="mono" style="font-size:12px;color:var(--new)">next change reaches ${a.weight}% · ${esc(a.tier)}</div>
+      <div class="meter"><i style="width:${a.score * 100}%"></i></div><div class="wl">${a.wins}W · ${a.losses}L · ${a.rejections} rejected · ${a.kills} killed</div></div>`).join('')
+      : '<div class="card empty">No agent has finished a run yet. Comment <span class="mono">/relay ship</span> on an issue to start one.</div>';
+    $('runList').innerHTML = d.runs.length ? d.runs.map((r) => { const [label, color] = STATUS[r.status] || [r.status, 'var(--muted)'];
+      return `<div class="run"><span>${esc(r.repo)} <span style="color:var(--dim)">#${esc(r.pr ?? r.issue)}</span></span><span class="f">${esc(r.flag ?? '—')}</span>
+      <span class="mono" style="color:var(--new)">${r.weight == null ? '—' : r.weight + '% B'}</span><span class="mono" style="color:var(--safe)">${r.winProbability == null ? '—' : (r.winProbability >= .9995 ? '>99.9' : (r.winProbability * 100).toFixed(1)) + '% win'}</span>
+      <span class="st-pill" style="color:${color};border-color:${color}">${label}</span></div>`; }).join('')
+      : '<div class="empty">No runs yet.</div>';
+  }
+  loadLive(); setInterval(loadLive, 15000);
+
+  // filming hooks: __film(ms) renders one frame at film time; __act triggers a click
+  window.__film = (ms) => { filmT = ms; frame(); };
+  window.__act = (name) => ({ win: () => simEvent('win'), loss: () => simEvent('loss'), reject: () => simEvent('reject'), kill: () => simEvent('kill'), approve: () => $('approveBtn').click(), buddy: () => $('buddy').click(), ship: () => ['s', 'h', 'i', 'p'].forEach((k) => dispatchEvent(new KeyboardEvent('keydown', { key: k }))) })[name]();
+  const loop = () => { if (filmT === null) frame(); requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
+  document.querySelectorAll('a[href^="#"]').forEach((a) => a.addEventListener('click', (e) => { const el = document.querySelector(a.getAttribute('href')); if (el) { e.preventDefault(); scrollTo({ top: el.offsetTop - 40, behavior: 'smooth' }); } }));
+})();
+</script>
+</body>
+</html>
