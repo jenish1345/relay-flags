@@ -3,13 +3,13 @@
  *   warehouse → metrics → flag + variant → experiment (uneven split) → start →
  *   real SDK traffic (exposures + conversions) → refresh/read results → complete → delete.
  *
- *   npm run smoke:flagsmith -w @relay/backend          (uses .env / bootstrap file)
+ *   docker compose exec backend node dist/scripts/smoke-flagsmith.js
  *
  * Flags: --keep (don't complete/delete), --users=600, --weight=20, --cr-control=0.10, --cr-variant=0.25
  */
 import { Flagsmith } from '@flagsmith/nodejs';
-import { loadConfig } from '../src/config.js';
-import { makeFlagsmithClient, RELAY_METRICS, summarizeResults, headline } from '../src/flagsmith/index.js';
+import { loadConfig } from '../config.js';
+import { makeFlagsmithClient, RELAY_METRICS, summarizeResults, headline } from '../flagsmith/index.js';
 
 const arg = (name: string, d: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1] ?? d;
 const keep = process.argv.includes('--keep');
