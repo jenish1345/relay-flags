@@ -60,7 +60,7 @@ services:
     restart: unless-stopped
     command: [serve]
     environment: *flagsmith-env
-    ports: ['8000:8000']
+    ports: ['${FLAGSMITH_PORT:-8000}:8000']
     depends_on:
       flagsmith-migrate: { condition: service_completed_successfully }
 
@@ -96,7 +96,8 @@ services:
       POSTGRES_USER: relay
       POSTGRES_PASSWORD: ${RELAY_DB_PASSWORD:-relay}
       POSTGRES_DB: relay
-    ports: ['5433:5432']
+    # No host port: only the backend talks to this DB (avoids clashing with a Postgres on your machine).
+    # Inspect it with: docker compose exec relay-db psql -U relay relay
     volumes:
       - relay-pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -118,7 +119,7 @@ services:
       FLAGSMITH_API_URL: http://flagsmith:8000
       FLAGSMITH_BOOTSTRAP_FILE: /bootstrap/flagsmith.json
       DEMO_RUNNER_URL: http://demo-app:4100
-    ports: ['3000:3000']
+    ports: ['${BACKEND_PORT:-3000}:3000']
     volumes:
       - relay-bootstrap:/bootstrap:ro
     depends_on:
@@ -140,7 +141,7 @@ services:
       FLAGSMITH_BOOTSTRAP_FILE: /bootstrap/flagsmith.json
       RELAY_TELEMETRY_URL: http://backend:3000/telemetry
       RELAY_TELEMETRY_TOKEN: ${TELEMETRY_TOKEN:-dev-telemetry-token}
-    ports: ['4000:4000', '4100:4100']
+    ports: ['${DEMO_APP_PORT:-4000}:4000', '${DEMO_RUNNER_PORT:-4100}:4100']
     volumes:
       - relay-bootstrap:/bootstrap:ro
     depends_on:

@@ -69,7 +69,7 @@ the way a careful release engineer would:
 | `flagsmith-task-processor` | Flagsmith background worker (computes experiment results) | n/a |
 | `flagsmith-db` | Flagsmith's Postgres (also stores experiment events) | n/a |
 | `flagsmith-bootstrap` | One-shot: creates admin, org, project, env and an Admin API key | n/a |
-| `relay-db` | Relay's Postgres: runs, steps, experiments, trust, audit log | 5433 |
+| `relay-db` | Relay's Postgres: runs, steps, experiments, trust, audit log (`docker compose exec relay-db psql -U relay relay`) | n/a |
 | `backend` | Relay backend | 3000 |
 | `demo-app` | Demo runner (4100) serving the sample signup app (4000) | 4000, 4100 |
 
@@ -85,6 +85,7 @@ docker compose up --build
 - `curl localhost:3000/healthz` returns `{"ok":true,"db":{"ok":true,"migrations":2},"flagsmith":{"ok":true,...}}`
 - Sample app: http://localhost:4000 · Flagsmith dashboard: http://localhost:8000 (log in with `FLAGSMITH_ADMIN_EMAIL` / `FLAGSMITH_ADMIN_PASSWORD`)
 - Demo runner: `curl localhost:4100/version` returns `{"sha":"…","status":"running"}`
+- If Docker says **"port is already allocated"**, change `BACKEND_PORT`, `FLAGSMITH_PORT`, `DEMO_APP_PORT` or `DEMO_RUNNER_PORT` in `.env`.
 
 ### 1. Create the GitHub App
 
