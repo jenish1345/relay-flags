@@ -121,9 +121,9 @@ describe('shipIssue', () => {
     expect(String(last.params.body)).toContain('Reviewer agent rejected');
   });
 
-  it('replies with a setup error when no Claude key is configured', async () => {
+  it('replies with a setup error when no LLM key is configured', async () => {
     const { ctx, gh } = fakeCtx(fakeLLM());
     await shipIssue({ ...ctx, llm: undefined }, req);
-    expect(String(gh.calls[0]!.params.body)).toContain('ANTHROPIC_API_KEY');
+    expect(String(gh.calls[0]!.params.body)).toContain('LLM_API_KEY');
   });
 });

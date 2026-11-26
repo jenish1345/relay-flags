@@ -30,7 +30,7 @@ export async function shipIssue(ctx: Ctx, req: ShipRequest): Promise<void> {
   const r = splitRepo(req.repo);
 
   if (!ctx.llm) {
-    await comment(o, r, req.issueNumber, C.failed('--------', 'setup', 'ANTHROPIC_API_KEY is not set on the Relay backend.'));
+    await comment(o, r, req.issueNumber, C.failed('--------', 'setup', 'No LLM key is set on the Relay backend (LLM_API_KEY for Gemini/Groq, or ANTHROPIC_API_KEY).'));
     return;
   }
   const active = await ctx.runs.activeForIssue(req.repo, req.issueNumber);

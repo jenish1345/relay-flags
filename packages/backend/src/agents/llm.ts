@@ -52,3 +52,95 @@ export class ClaudeLLM implements LLM {
     return { output: block.input as T, tokens };
   }
 }
+
+/**
+ * Any OpenAI-compatible Chat Completions API with tool calling. Free options:
+ *  - Google Gemini (AI Studio key):  LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+ *  - Groq (free plan key):           LLM_BASE_URL=https://api.groq.com/openai/v1
+ *  - Ollama on your machine:         LLM_BASE_URL=http://host.docker.internal:11434/v1  (no key needed)
+ *
+ * Same contract as ClaudeLLM: one tool whose parameters are the output schema. Providers differ in
+ * how strictly they honour "call exactly this tool", so we degrade gracefully:
+ *   1. tool_choice = that function   → 2. on HTTP 400, tool_choice = "auto" + a firm instruction
+ *   3. if the model answers in plain text, accept a JSON object found in the text.
+ * 429s (free-tier rate limits) are retried with backoff.
+ */
+export class OpenAICompatibleLLM implements LLM {
+  constructor(
+    private readonly baseUrl: string,
+    private readonly apiKey: string | undefined,
+    readonly model: string,
+    private readonly fetchFn: typeof fetch = fetch,
+    private readonly retryBaseMs = 5000,
+  ) {}
+
+  async structured<T>(req: StructuredRequest, log: Logger = componentLogger('llm')): Promise<StructuredResult<T>> {
+    const started = Date.now();
+    const tool = { type: 'function', function: { name: req.toolName, description: req.toolDescription, parameters: req.schema } };
+    const messages = [
+      { role: 'system', content: `${req.system}\n\nAlways answer by calling the function "${req.toolName}" exactly once with arguments that match its schema.` },
+      { role: 'user', content: req.user },
+    ];
+    const body = (toolChoice: unknown) => ({ model: this.model, max_tokens: req.maxTokens ?? 8000, messages, tools: [tool], tool_choice: toolChoice });
+
+    let res = await this.post(body({ type: 'function', function: { name: req.toolName } }), req.agent, log);
+    if (res.status === 400) {
+      log.warn({ agent: req.agent, detail: (await res.text()).slice(0, 200) }, 'provider rejected forced tool_choice, retrying with "auto"');
+      res = await this.post(body('auto'), req.agent, log);
+    }
+    if (!res.ok) throw new Error(`${req.agent}: LLM HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+
+    const data = (await res.json()) as {
+      choices?: { finish_reason?: string; message?: { content?: string | null; tool_calls?: { function?: { name?: string; arguments?: string } }[] } }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+    };
+    const choice = data.choices?.[0];
+    if (choice?.finish_reason === 'length') throw new Error(`${req.agent}: output truncated at max_tokens`);
+    const call = choice?.message?.tool_calls?.find((c) => c.function?.name === req.toolName) ?? choice?.message?.tool_calls?.[0];
+    const raw = call?.function?.arguments ?? extractJson(choice?.message?.content ?? '');
+    if (!raw) throw new Error(`${req.agent}: model returned no ${req.toolName} call`);
+    let output: T;
+    try {
+      output = JSON.parse(raw) as T;
+    } catch {
+      throw new Error(`${req.agent}: model returned invalid JSON arguments`);
+    }
+    const tokens = { in: data.usage?.prompt_tokens ?? 0, out: data.usage?.completion_tokens ?? 0 };
+    log.info({ agent: req.agent, model: this.model, ms: Date.now() - started, tokens, via: call ? 'tool_call' : 'text_json' }, 'llm call');
+    return { output, tokens };
+  }
+
+  private async post(body: unknown, agent: string, log: Logger): Promise<Response> {
+    for (let attempt = 0; ; attempt++) {
+      const res = await this.fetchFn(`${this.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}) },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(180_000),
+      });
+      if ((res.status !== 429 && res.status !== 503) || attempt >= 4) return res;
+      const retryAfter = Number(res.headers.get('retry-after'));
+      const waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 60_000) : this.retryBaseMs * 2 ** attempt;
+      log.warn({ agent, status: res.status, attempt, waitMs }, 'LLM rate limited (free tier?), retrying');
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+  }
+}
+
+/** First balanced {...} object in a text answer (models sometimes wrap it in ```json fences). */
+export function extractJson(text: string): string | null {
+  const start = text.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0, inStr = false, esc = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+    } else if (ch === '"') inStr = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) return text.slice(start, i + 1);
+  }
+  return null;
+}

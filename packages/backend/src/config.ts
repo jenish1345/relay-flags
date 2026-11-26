@@ -34,8 +34,14 @@ const EnvSchema = z.object({
   WEBHOOK_PROXY_URL: z.string().url().optional().or(z.literal('')),
   APPROVER_ROLES: z.string().default('admin,maintain'),
 
+  // Agents' model. Either Claude (ANTHROPIC_API_KEY) or any OpenAI-compatible API (LLM_API_KEY),
+  // e.g. Google Gemini's free tier (the default base URL). If both are set, LLM_PROVIDER decides.
+  LLM_PROVIDER: z.enum(['anthropic', 'openai']).optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
   ANTHROPIC_MODEL: z.string().default('claude-sonnet-5-5'),
+  LLM_API_KEY: z.string().optional(),
+  LLM_BASE_URL: z.string().url().default('https://generativelanguage.googleapis.com/v1beta/openai'),
+  LLM_MODEL: z.string().default('gemini-3.8-flash'),
 
   // Demo app redeploy (packages/demo-runner). Empty = skip deploy step (logged loudly).
   DEMO_RUNNER_URL: z.string().url().optional().or(z.literal('')),
@@ -103,7 +109,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     },
     github,
     approverRoles: csv(e.APPROVER_ROLES),
-    anthropic: e.ANTHROPIC_API_KEY ? { apiKey: e.ANTHROPIC_API_KEY, model: e.ANTHROPIC_MODEL } : undefined,
+    llm: pickLlm(e),
     deploy: {
       runnerUrl: e.DEMO_RUNNER_URL ? e.DEMO_RUNNER_URL.replace(/\/+$/, '') : undefined,
       token: e.DEPLOY_TOKEN,
@@ -120,4 +126,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     resultsPollS: e.RESULTS_POLL_S,
     trustInitialScore: e.TRUST_INITIAL_SCORE,
   };
+}
+
+type Env = z.infer<typeof EnvSchema>;
+export type LlmConfig =
+  | { provider: 'anthropic'; apiKey: string; model: string }
+  | { provider: 'openai'; apiKey: string | undefined; baseUrl: string; model: string };
+
+/** Which model the agents use. Local endpoints (Ollama) need no key. */
+export function pickLlm(e: Env): LlmConfig | undefined {
+  const anthropic = e.ANTHROPIC_API_KEY ? { provider: 'anthropic' as const, apiKey: e.ANTHROPIC_API_KEY, model: e.ANTHROPIC_MODEL } : undefined;
+  const isLocal = /\/\/(localhost|127\.0\.0\.1|host\.docker\.internal)[:/]/.test(e.LLM_BASE_URL);
+  const openai = e.LLM_API_KEY || isLocal ? { provider: 'openai' as const, apiKey: e.LLM_API_KEY, baseUrl: e.LLM_BASE_URL, model: e.LLM_MODEL } : undefined;
+  if (e.LLM_PROVIDER === 'anthropic') return anthropic;
+  if (e.LLM_PROVIDER === 'openai') return openai;
+  return anthropic ?? openai;
 }

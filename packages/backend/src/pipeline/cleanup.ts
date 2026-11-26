@@ -16,7 +16,7 @@ export async function startCleanup(ctx: Ctx, run: Run): Promise<void> {
   const o = await ctx.github(Number(run.installation_id));
   const r = splitRepo(run.repo);
   try {
-    if (!ctx.llm) throw new Error('ANTHROPIC_API_KEY is not set');
+    if (!ctx.llm) throw new Error('no LLM key is set (LLM_API_KEY or ANTHROPIC_API_KEY)');
     const base = run.base_branch ?? 'main';
     const repo = await withStep(ctx, run.id, 'cleanup_snapshot', { base }, () => snapshotRepo(o, r, base));
     const flag = run.flag_name!;

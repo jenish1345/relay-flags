@@ -5,7 +5,7 @@ import { migrate } from './db/migrate.js';
 import { healthHandler } from './http/health.js';
 import { componentLogger } from './logger.js';
 import { makeFlagsmithClient, RELAY_METRICS } from './flagsmith/index.js';
-import { ClaudeLLM } from './agents/llm.js';
+import { ClaudeLLM, OpenAICompatibleLLM } from './agents/llm.js';
 import { TrustService } from './trust/service.js';
 import { RunnerDeployer } from './deploy/deployer.js';
 import { approvalsRepo, deploymentsRepo, experimentsRepo, runsRepo, stepsRepo } from './db/runs.js';
@@ -40,7 +40,11 @@ async function main() {
     config,
     db: pool,
     fs,
-    llm: config.anthropic ? new ClaudeLLM(config.anthropic.apiKey, config.anthropic.model) : undefined,
+    llm: !config.llm
+      ? undefined
+      : config.llm.provider === 'anthropic'
+        ? new ClaudeLLM(config.llm.apiKey, config.llm.model)
+        : new OpenAICompatibleLLM(config.llm.baseUrl, config.llm.apiKey, config.llm.model),
     trust: new TrustService(pool, config.trustInitialScore),
     deployer: new RunnerDeployer(config.deploy.runnerUrl, config.deploy.token, config.deploy.timeoutS),
     github: githubApp ? installationOctokit(githubApp) : () => Promise.reject(new Error('GitHub App not configured')),
@@ -59,7 +63,8 @@ async function main() {
     log.warn('GitHub App not configured (GITHUB_APP_ID / GITHUB_PRIVATE_KEY / GITHUB_WEBHOOK_SECRET): webhooks disabled');
   }
   const stopWorkers = startWorkers(ctx); // kill switch + results poller
-  if (!ctx.llm) log.warn('ANTHROPIC_API_KEY not set: /relay ship will reply with a setup error');
+  if (ctx.llm) log.info({ provider: config.llm!.provider, model: ctx.llm.model }, 'agents model ready');
+  else log.warn('No LLM configured (LLM_API_KEY or ANTHROPIC_API_KEY): /relay ship will reply with a setup error');
 
   const server = app.listen(config.port, () => {
     log.info({ port: config.port, flagsmith: config.flagsmith.apiUrl }, 'relay backend listening');
