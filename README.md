@@ -241,6 +241,14 @@ If the Reviewer rejects the change 3 times, no PR is opened and the issue gets t
 - `npm test`: 82 tests covering the Flagsmith client (request shapes), results parsing, trust maths + rollout mapping,
   command parsing, reviewer checks, both LLM providers, the full ship pipeline, and steps 5–9 (merge, results, approve/reject, permissions,
   kill switch, clean-up ordering, deploy failure).
+- **Real runs on GitHub** (relay-flags-demo): issue #1 → PR #2 (+189% signups at 5% exposure) and issue #4 → PR #5
+  (+118% at 10%, because the agent's trust had risen to 0.32), each approved, cleaned up (PRs #3 and #6) and the flag deleted.
+- **Backtest** ([docs/BACKTEST.md](docs/BACKTEST.md)): Relay's real decision code replayed on simulated users where the truth is known.
+  3,000 experiments: 94.4% of better changes shipped, 91.1% of worse ones auto-reverted,
+  1.6% of harmful ones reached a win card (still human-gated). 2,000 deploys: kill switch caught
+  100% of buggy ones (median 20 s). Trust ladder cut bad-change exposure by
+  49%, 78%, 88% (strong / average / weak agent) vs a fixed 50% rollout.
+  Run it: `cd packages/backend && npx tsx src/scripts/backtest.ts`.
 - `docker compose exec backend node dist/scripts/smoke-flagsmith.js` runs the full Flagsmith lifecycle with real SDK
   traffic against your instance and prints the computed win probability.
 - During development the whole loop was run end to end against a real self-hosted Flagsmith, Postgres, the demo runner
