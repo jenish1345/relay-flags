@@ -8,7 +8,7 @@ import { migrate } from './db/migrate.js';
 import { healthHandler } from './http/health.js';
 import { componentLogger } from './logger.js';
 import { makeFlagsmithClient, RELAY_METRICS } from './flagsmith/index.js';
-import { ClaudeLLM, OpenAICompatibleLLM } from './agents/llm.js';
+import { ClaudeLLM, GeminiLLM, OpenAICompatibleLLM } from './agents/llm.js';
 import { TrustService } from './trust/service.js';
 import { RunnerDeployer } from './deploy/deployer.js';
 import { approvalsRepo, deploymentsRepo, experimentsRepo, runsRepo, stepsRepo } from './db/runs.js';
@@ -53,7 +53,9 @@ async function main() {
       ? undefined
       : config.llm.provider === 'anthropic'
         ? new ClaudeLLM(config.llm.apiKey, config.llm.model)
-        : new OpenAICompatibleLLM(config.llm.baseUrl, config.llm.apiKey, config.llm.model),
+        : config.llm.provider === 'gemini'
+          ? new GeminiLLM(config.llm.apiKey, config.llm.model, config.llm.baseUrl)
+          : new OpenAICompatibleLLM(config.llm.baseUrl, config.llm.apiKey, config.llm.model),
     trust: new TrustService(pool, config.trustInitialScore),
     deployer: new RunnerDeployer(config.deploy.runnerUrl, config.deploy.token, config.deploy.timeoutS),
     github: githubApp ? installationOctokit(githubApp) : () => Promise.reject(new Error('GitHub App not configured')),

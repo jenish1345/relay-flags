@@ -144,3 +144,92 @@ export function extractJson(text: string): string | null {
   }
   return null;
 }
+
+/**
+ * Google Gemini, NATIVE API (generateContent + function calling).
+ *
+ * Why not the OpenAI-compatible endpoint for Gemini: AI Studio now issues "Auth keys"
+ * (prefix AQ.) that the native endpoint accepts but the OpenAI-compatible one rejects
+ * with "Invalid Auth key". The native route works with both AQ. and the older AIza keys.
+ *
+ * Same contract as the other providers: one function declaration = the output schema,
+ * forced with functionCallingConfig mode ANY + allowedFunctionNames.
+ */
+export class GeminiLLM implements LLM {
+  constructor(
+    private readonly apiKey: string,
+    readonly model: string,
+    private readonly baseUrl = 'https://generativelanguage.googleapis.com/v1beta',
+    private readonly fetchFn: typeof fetch = fetch,
+    private readonly retryBaseMs = 5000,
+  ) {}
+
+  async structured<T>(req: StructuredRequest, log: Logger = componentLogger('llm')): Promise<StructuredResult<T>> {
+    const started = Date.now();
+    const body = {
+      systemInstruction: { parts: [{ text: `${req.system}\n\nAlways answer by calling the function "${req.toolName}" exactly once.` }] },
+      contents: [{ role: 'user', parts: [{ text: req.user }] }],
+      tools: [{ functionDeclarations: [{ name: req.toolName, description: req.toolDescription, parameters: toGeminiSchema(req.schema) }] }],
+      toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: [req.toolName] } },
+      generationConfig: { maxOutputTokens: Math.max(req.maxTokens ?? 8000, 8192) },
+    };
+    const url = `${this.baseUrl.replace(/\/+$/, '')}/models/${encodeURIComponent(this.model)}:generateContent`;
+    let res: Response;
+    for (let attempt = 0; ; attempt++) {
+      res = await this.fetchFn(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.apiKey },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(180_000),
+      });
+      if ((res.status !== 429 && res.status !== 503) || attempt >= 4) break;
+      const waitMs = this.retryBaseMs * 2 ** attempt;
+      log.warn({ agent: req.agent, status: res.status, attempt, waitMs }, 'Gemini rate limited (free tier?), retrying');
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+    if (!res.ok) throw new Error(`${req.agent}: Gemini HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+
+    const data = (await res.json()) as {
+      candidates?: { finishReason?: string; content?: { parts?: { text?: string; thought?: boolean; functionCall?: { name?: string; args?: unknown } }[] } }[];
+      usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+      promptFeedback?: { blockReason?: string };
+    };
+    if (data.promptFeedback?.blockReason) throw new Error(`${req.agent}: Gemini blocked the prompt (${data.promptFeedback.blockReason})`);
+    const cand = data.candidates?.[0];
+    const parts = cand?.content?.parts ?? [];
+    const call = parts.find((p) => p.functionCall?.name === req.toolName) ?? parts.find((p) => p.functionCall);
+    let output: T;
+    if (call?.functionCall?.args && typeof call.functionCall.args === 'object') {
+      output = call.functionCall.args as T;
+    } else {
+      if (cand?.finishReason === 'MAX_TOKENS') throw new Error(`${req.agent}: output truncated at max tokens`);
+      const raw = extractJson(parts.filter((p) => !p.thought).map((p) => p.text ?? '').join('\n'));
+      if (!raw) throw new Error(`${req.agent}: Gemini returned no ${req.toolName} call (finishReason=${cand?.finishReason ?? 'none'})`);
+      try {
+        output = JSON.parse(raw) as T;
+      } catch {
+        throw new Error(`${req.agent}: Gemini returned invalid JSON`);
+      }
+    }
+    const tokens = { in: data.usageMetadata?.promptTokenCount ?? 0, out: data.usageMetadata?.candidatesTokenCount ?? 0 };
+    log.info({ agent: req.agent, model: this.model, ms: Date.now() - started, tokens, via: call ? 'function_call' : 'text_json' }, 'llm call');
+    return { output, tokens };
+  }
+}
+
+/** JSON Schema → the OpenAPI subset Gemini accepts: upper-case types, drop keywords it may reject (pattern, maxLength…). */
+export function toGeminiSchema(s: unknown): unknown {
+  if (Array.isArray(s)) return s.map(toGeminiSchema);
+  if (!s || typeof s !== 'object') return s;
+  const KEEP = new Set(['type', 'description', 'enum', 'properties', 'required', 'items', 'minItems', 'maxItems', 'nullable', 'format']);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(s as Record<string, unknown>)) {
+    if (!KEEP.has(k)) continue;
+    if (k === 'type' && typeof v === 'string') out.type = v.toUpperCase();
+    else if (k === 'properties' && v && typeof v === 'object')
+      out.properties = Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([pk, pv]) => [pk, toGeminiSchema(pv)]));
+    else if (k === 'items') out.items = toGeminiSchema(v);
+    else out[k] = v;
+  }
+  return out;
+}

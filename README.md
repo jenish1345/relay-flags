@@ -108,10 +108,12 @@ The agents need any model with tool calling. Relay speaks both the Claude API an
 
 | Option | Cost | Set in `.env` |
 |---|---|---|
-| **Google Gemini** (default) | Free tier, key from https://aistudio.google.com/apikey | `LLM_API_KEY=<key>` |
+| **Google Gemini** (default) | Free tier, key from https://aistudio.google.com/apikey | `LLM_API_KEY=<key>` (native API, works with new `AQ.` and old `AIza` keys) |
 | Groq | Free plan, key from https://console.groq.com/keys | `LLM_API_KEY`, `LLM_BASE_URL=https://api.groq.com/openai/v1`, `LLM_MODEL=llama-3.3-70b-versatile` |
 | Ollama (local) | Free, runs on your machine | `LLM_BASE_URL=http://host.docker.internal:11434/v1`, `LLM_MODEL=qwen2.5-coder:7b` |
 | Claude | Paid API | `ANTHROPIC_API_KEY=<key>` |
+
+Why native for Gemini: AI Studio now issues "Auth keys" (`AQ.` prefix) that Google's OpenAI-compatible endpoint rejects with *Invalid Auth key*, while the native `generateContent` API accepts them. Relay switches to the native API automatically for any `generativelanguage.googleapis.com` URL.
 
 Free tiers have per-minute limits. Relay retries 429s with backoff, so a run may just take a bit longer.
 Note that Google's free tier may use prompts to improve its products. The demo repo is public code, so that's fine here.
@@ -236,7 +238,7 @@ If the Reviewer rejects the change 3 times, no PR is opened and the issue gets t
 
 ## Verification
 
-- `npm test`: 76 tests covering the Flagsmith client (request shapes), results parsing, trust maths + rollout mapping,
+- `npm test`: 82 tests covering the Flagsmith client (request shapes), results parsing, trust maths + rollout mapping,
   command parsing, reviewer checks, both LLM providers, the full ship pipeline, and steps 5–9 (merge, results, approve/reject, permissions,
   kill switch, clean-up ordering, deploy failure).
 - `docker compose exec backend node dist/scripts/smoke-flagsmith.js` runs the full Flagsmith lifecycle with real SDK
@@ -254,7 +256,7 @@ See [`.env.example`](.env.example). The most important settings:
 |---|---|---|
 | `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET` | n/a | GitHub App |
 | `WEBHOOK_PROXY_URL` | empty | smee.io channel for local dev |
-| `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` | Gemini, `gemini-3.8-flash` | Agents' model (free tier) |
+| `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` | Gemini (native API), `gemini-3.8-flash` | Agents' model (free tier) |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Agents' model (Claude, paid) |
 | `DEMO_REPO_URL` | n/a | Public git URL the demo runner deploys |
 | `APPROVER_ROLES` | `admin,maintain` | Who may approve or reject |
