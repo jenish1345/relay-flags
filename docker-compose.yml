@@ -150,3 +150,20 @@ services:
     depends_on:
       flagsmith: { condition: service_started }
       flagsmith-bootstrap: { condition: service_completed_successfully }
+
+  # ── Public links (optional): free Cloudflare quick tunnels, no account needed.
+  #    docker compose --profile public up -d
+  #    The https://….trycloudflare.com URLs appear in the logs of each service.
+  tunnel-web:
+    image: cloudflare/cloudflared:latest
+    profiles: [public]
+    command: tunnel --no-autoupdate --url http://backend:3000
+    depends_on: [backend]
+    restart: unless-stopped
+
+  tunnel-demo:
+    image: cloudflare/cloudflared:latest
+    profiles: [public]
+    command: tunnel --no-autoupdate --url http://demo-app:4000
+    depends_on: [demo-app]
+    restart: unless-stopped
